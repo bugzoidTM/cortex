@@ -26,7 +26,28 @@ const howItWorks = [
   },
 ];
 
-const packageItems = ["Post para LinkedIn", "Roteiro curto", "Outline de carrossel", "Legendas", "E-mail/newsletter", "Notas de revisão"];
+const socialFlow = [
+  {
+    label: "Conecte",
+    title: "Instagram e LinkedIn da sua marca",
+    description:
+      "O responsável pela conta autoriza o Cortex pelo login oficial do Instagram e do LinkedIn. A autorização é dada pelo próprio titular e pode ser revogada a qualquer momento.",
+  },
+  {
+    label: "Aprove",
+    title: "Nada sai sem revisão humana",
+    description:
+      "Cada post gerado fica pendente até alguém da marca aprovar o texto e a imagem. Sem aprovação explícita, o Cortex não publica.",
+  },
+  {
+    label: "Publique",
+    title: "Publicação e agendamento em nome do cliente",
+    description:
+      "Depois de aprovado, o Cortex publica na conta da própria marca — na hora ou na data agendada — e guarda o histórico do que foi publicado.",
+  },
+];
+
+const packageItems = ["Post para Instagram", "Post para LinkedIn", "Roteiro curto", "Outline de carrossel", "Legendas", "E-mail/newsletter", "Notas de revisão"];
 
 const pricing = [
   ["Teste de 14 dias", "use sua própria chave API", "O usuário pode validar o Cortex com uma chave OpenAI-compatible própria; a chave fica criptografada, mascarada na tela e expira automaticamente ao fim do teste."],
@@ -52,6 +73,7 @@ export default function Home() {
           <nav className="hidden items-center gap-6 text-sm font-semibold text-[#D6D3C4] md:flex">
             <a className="hover:text-[#F5A623]" href="#produto">Produto</a>
             <a className="hover:text-[#F5A623]" href="#como-funciona">Como funciona</a>
+            <a className="hover:text-[#F5A623]" href="#publicacao">Publicação</a>
             <a className="hover:text-[#F5A623]" href="#planos">Planos</a>
           </nav>
           <a
@@ -139,6 +161,31 @@ export default function Home() {
         </div>
       </section>
 
+      <section id="publicacao" className="px-6 py-16 sm:px-10 lg:px-16">
+        <div className="mx-auto max-w-7xl">
+          <p className="text-sm font-bold uppercase tracking-[0.25em] text-[#2487D8]">Publicação nas redes sociais</p>
+          <h2 className="mt-4 max-w-3xl text-4xl font-black tracking-tight">
+            O Cortex publica no Instagram e no LinkedIn da sua marca, com a sua autorização.
+          </h2>
+          <p className="mt-6 max-w-3xl leading-8 text-[#D6D3C4]">
+            A Nutef opera o Cortex como provedora de tecnologia: cada cliente conecta as próprias contas
+            comerciais e o Cortex agenda e publica o conteúdo em nome dele. Os dados recebidos das
+            plataformas são usados apenas para exibir a conta conectada, publicar o conteúdo aprovado e
+            registrar o resultado da publicação para o próprio cliente.
+          </p>
+          <div className="mt-8 grid gap-4 md:grid-cols-3">
+            {socialFlow.map((step) => (
+              <article key={step.label} className="rounded-[1.5rem] border border-white/10 bg-[#0C1A2E] p-6">
+                <p className="text-sm font-bold uppercase tracking-[0.25em] text-[#F5A623]">{step.label}</p>
+                <h3 className="mt-3 text-xl font-bold">{step.title}</h3>
+                <p className="mt-4 leading-7 text-[#D6D3C4]">{step.description}</p>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+
       <section id="acesso" className="px-6 py-16 sm:px-10 lg:px-16">
         <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[0.8fr_1.2fr]">
           <div>
@@ -181,12 +228,26 @@ export default function Home() {
       </section>
 
       <footer className="px-6 py-10 sm:px-10 lg:px-16">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 border-t border-white/10 pt-8 text-sm text-[#D6D3C4] sm:flex-row">
+        <div className="mx-auto max-w-7xl border-t border-white/10 pt-8 text-sm text-[#D6D3C4]">
+          <div className="mb-6">
+            <p className="font-semibold text-[#ECEFF4]">NUCLEO DE TECNOLOGIAS FUTURAS LTDA (Nutef)</p>
+            <p className="mt-1">CNPJ 61.348.590/0001-32</p>
+            <p>Rua Pais Leme, 215, Conj 1713 — Pinheiros — São Paulo/SP — CEP 05424-150 — Brasil</p>
+            <p>
+              Telefone/WhatsApp: <a className="hover:text-[#F5A623]" href="https://wa.me/5511932473951">+55 11 93247-3951</a>
+              {" · "}
+              <a className="hover:text-[#F5A623]" href="mailto:apostileiros@nutef.com">apostileiros@nutef.com</a>
+              {" · "}
+              <a className="hover:text-[#F5A623]" href="https://nutef.com/">nutef.com</a>
+            </p>
+          </div>
+        <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
           <p>© {new Date().getFullYear()} Cortex · by Nutef</p>
           <nav className="flex items-center gap-6">
             <Link className="hover:text-[#F5A623]" href="/termos">Termos de Uso</Link>
             <Link className="hover:text-[#F5A623]" href="/privacidade">Política de Privacidade</Link>
           </nav>
+        </div>
         </div>
       </footer>
     </main>
