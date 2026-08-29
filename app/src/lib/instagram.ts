@@ -18,6 +18,14 @@ export const IG_LONG_TOKEN_TTL_SECONDS = 60 * 24 * 60 * 60; // 60 dias
 export const IG_ALLOWED_IMAGE_TYPES = ["image/jpeg"];
 // Limite de imagem do feed do Instagram: 8 MB.
 export const IG_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+// Depois de criar o container, a Meta ainda BAIXA e processa a imagem: o container
+// nasce IN_PROGRESS e só aceita /media_publish quando vira FINISHED. Publicar antes
+// disso devolve code 9007 / subcode 2207027 ("Media Not Ready For Publish").
+// É uma corrida: imagem pequena costuma passar, imagem maior falha de forma
+// intermitente. Por isso esperamos o container ficar pronto antes de publicar.
+const IG_CONTAINER_READY_TIMEOUT_MS = 45_000;
+const IG_CONTAINER_POLL_MIN_MS = 1_000;
+const IG_CONTAINER_POLL_MAX_MS = 3_000;
 
 export class InstagramApiError extends Error {
   constructor(
@@ -143,7 +151,10 @@ export async function createImagePost(accessToken: string, igUserId: string, ima
   const container = (await createRes.json()) as { id?: string };
   if (!container.id) throw new InstagramApiError(502, "server_error", "ig_container_missing_id");
 
-  // 2) publish
+  // 2) esperar a Meta terminar de processar a imagem do container
+  await waitForContainerReady(accessToken, container.id);
+
+  // 3) publish
   const publishUrl = `${GRAPH}/${GRAPH_VERSION}/${igUserId}/media_publish`;
   const publishRes = await fetch(publishUrl, {
     method: "POST",
@@ -156,7 +167,7 @@ export async function createImagePost(accessToken: string, igUserId: string, ima
   const published = (await publishRes.json()) as { id?: string };
   const mediaId = published.id ?? "";
 
-  // 3) permalink (best-effort) — para o "ver no Instagram" apontar direto ao post.
+  // 4) permalink (best-effort) — para o "ver no Instagram" apontar direto ao post.
   let url = "https://www.instagram.com/";
   if (mediaId) {
     const permRes = await fetch(`${GRAPH}/${GRAPH_VERSION}/${mediaId}?fields=permalink&access_token=${encodeURIComponent(accessToken)}`).catch(() => null);
@@ -166,6 +177,51 @@ export async function createImagePost(accessToken: string, igUserId: string, ima
     }
   }
   return { mediaId, url };
+}
+
+// Consulta o status do container até ele ficar publicável. Ver comentário das
+// constantes IG_CONTAINER_* acima. status_code: EXPIRED | ERROR | FINISHED |
+// IN_PROGRESS | PUBLISHED (doc: instagram-platform/content-publishing).
+async function waitForContainerReady(accessToken: string, containerId: string) {
+  const deadline = Date.now() + IG_CONTAINER_READY_TIMEOUT_MS;
+  let waitMs = IG_CONTAINER_POLL_MIN_MS;
+  let lastStatus = "UNKNOWN";
+
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    waitMs = Math.min(Math.round(waitMs * 1.5), IG_CONTAINER_POLL_MAX_MS);
+
+    const url = `${GRAPH}/${GRAPH_VERSION}/${containerId}?fields=status_code&access_token=${encodeURIComponent(accessToken)}`;
+    const res = await fetch(url).catch(() => null);
+    // Falha de rede numa consulta isolada não condena a publicação: tenta de novo
+    // enquanto houver orçamento de tempo.
+    if (!res) continue;
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      // 4xx aqui é definitivo (token, permissão, container inexistente).
+      if (res.status < 500) throw mapError(res.status, body);
+      continue;
+    }
+
+    const { status_code: statusCode } = (await res.json().catch(() => ({}))) as { status_code?: string };
+    lastStatus = statusCode ?? lastStatus;
+
+    // PUBLISHED aparece quando o container já virou post (retry de job, por exemplo);
+    // seguir em frente deixa o /media_publish devolver o erro correto da Meta.
+    if (statusCode === "FINISHED" || statusCode === "PUBLISHED") return;
+    if (statusCode === "ERROR") {
+      throw new InstagramApiError(400, "bad_request", "ig_container_error: a Meta nao conseguiu processar a imagem (verifique se a URL e publica e se e JPEG)");
+    }
+    if (statusCode === "EXPIRED") {
+      throw new InstagramApiError(400, "bad_request", "ig_container_expired: o container passou de 24h sem ser publicado");
+    }
+  }
+
+  throw new InstagramApiError(
+    504,
+    "server_error",
+    `ig_container_timeout: a imagem nao ficou pronta em ${Math.round(IG_CONTAINER_READY_TIMEOUT_MS / 1000)}s (ultimo status: ${lastStatus})`,
+  );
 }
 
 function mapError(status: number, text: string) {
