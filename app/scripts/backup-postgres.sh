@@ -22,7 +22,7 @@ while true; do
   OUT="$BACKUP_DIR/cortex-$TS.dump"
   export PGPASSWORD="$(tr -d '\n' < /run/secrets/cortex_postgres_password)"
   echo "{\"event\":\"backup_started\",\"file\":\"$OUT\"}"
-  if pg_dump -Fc -h db -U cortex -d cortex -f "$OUT"; then
+  if pg_dump -Fc -h cortex_db -U cortex -d cortex -f "$OUT"; then
     echo "{\"event\":\"backup_completed\",\"file\":\"$OUT\"}"
     find "$BACKUP_DIR" -name 'cortex-*.dump' -type f -mtime +"$RETENTION_DAYS" -delete
     find "$BACKUP_DIR" -name 'cortex-*.sql.gz' -type f -mtime +"$RETENTION_DAYS" -delete
