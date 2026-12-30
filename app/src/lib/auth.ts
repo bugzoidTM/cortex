@@ -10,6 +10,7 @@ type SessionWithTenant = {
   email: string;
   name: string | null;
   tenantId: string;
+  tenantName: string;
   role: string;
 };
 
@@ -64,7 +65,6 @@ export async function getCurrentSession(): Promise<SessionWithTenant | null> {
           memberships: {
             include: { tenant: true },
             orderBy: { createdAt: "asc" },
-            take: 1,
           },
         },
       },
@@ -75,14 +75,26 @@ export async function getCurrentSession(): Promise<SessionWithTenant | null> {
     return null;
   }
 
-  const membership = session.user.memberships[0];
+  // O cliente aberto só vale enquanto o usuário for membro dele; senão, volta à conta própria.
+  const membership = session.user.memberships.find((item) => item.tenantId === session.activeTenantId) ?? session.user.memberships[0];
   return {
     userId: session.userId,
     email: session.user.email,
     name: session.user.name,
     tenantId: membership.tenantId,
+    tenantName: membership.tenant.name,
     role: membership.role,
   };
+}
+
+// Troca o cliente aberto nesta sessão. Só aceita conta da qual o usuário é membro.
+export async function setActiveTenant(userId: string, tenantId: string) {
+  const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
+  if (!token) return false;
+  const member = await prisma.tenantMembership.findUnique({ where: { tenantId_userId: { tenantId, userId } }, select: { id: true } });
+  if (!member) return false;
+  const updated = await prisma.session.updateMany({ where: { tokenHash: hashSessionToken(token), userId }, data: { activeTenantId: tenantId } });
+  return updated.count === 1;
 }
 
 export async function requireCurrentSession() {

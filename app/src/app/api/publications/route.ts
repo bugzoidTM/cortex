@@ -2,7 +2,10 @@ import { accessErrorResponse, assertTenantAccess } from "@/lib/access";
 import { AuthRequiredError, requireCurrentSession } from "@/lib/auth";
 import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES, LinkedInApiError } from "@/lib/linkedin";
 import { IG_ALLOWED_IMAGE_TYPES, IG_MAX_IMAGE_BYTES, InstagramApiError } from "@/lib/instagram";
+import { checkFixedRules } from "@/lib/compliance";
 import { storeMediaAsset } from "@/lib/media";
+import { prisma } from "@/lib/prisma";
+import { sectorOf } from "@/lib/professions";
 import { checkRateLimit, RateLimitExceededError } from "@/lib/rate-limit";
 import { cancelPublication, enqueuePublication, listPublications, Platform, PublicationBlockedError } from "@/lib/social";
 import { ZodError } from "zod";
@@ -79,6 +82,13 @@ export async function POST(request: Request) {
 
     if (platform === "instagram" && !mediaAssetId) {
       return Response.json({ ok: false, error: "instagram_requer_imagem" }, { status: 400 });
+    }
+
+    // Cliente atendido: a publicação avulsa passa pelas mesmas regras fixas da pauta.
+    const client = await prisma.clientProfile.findUnique({ where: { tenantId: session.tenantId }, select: { profession: true } });
+    const findings = client ? checkFixedRules(sectorOf(client.profession), commentary).filter((item) => item.level === "vedado") : [];
+    if (findings.length) {
+      return Response.json({ ok: false, error: "regra_publicidade", findings }, { status: 422 });
     }
 
     const publication = await enqueuePublication(session.tenantId, { platform, commentary, artifactId, scheduledFor, mediaAssetId });

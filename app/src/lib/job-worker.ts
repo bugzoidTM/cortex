@@ -6,6 +6,7 @@ import { reconcileRecentInvoices, runBillingRenewalCycle } from "./billing";
 import { runLlmProbeCycle } from "./llm-probe";
 import { processNextPublication, reclaimStalePublications, runSocialExpiryNoticeCycle } from "./social";
 import { pruneOldMediaAssets } from "./media";
+import { processNextEditorialStep, scheduleApprovedPosts } from "./editorial";
 import { runCeoReportCycle } from "./ceo-report";
 
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
@@ -28,6 +29,7 @@ let lastLlmProbeAt = 0;
 let lastRetentionAt = 0;
 let lastSocialExpiryAt = 0;
 let lastCeoReportCheckAt = 0;
+let lastScheduleAt = 0;
 
 // Recorrência mensal: gera cobranças de renovação e marca inadimplência, gated por intervalo.
 async function maybeRunBillingCycle() {
@@ -158,6 +160,14 @@ async function maybeRunCeoReport() {
   }
 }
 
+// Post aprovado antes de o cliente conectar a rede entra na fila assim que a conexão existir.
+async function maybeScheduleApproved() {
+  if (Date.now() - lastScheduleAt < 60_000) return;
+  lastScheduleAt = Date.now();
+  const scheduled = await scheduleApprovedPosts();
+  if (scheduled) console.log(JSON.stringify({ event: "editorial_scheduled", scheduled }));
+}
+
 async function writeHeartbeat() {
   try {
     await writeFile(HEARTBEAT_FILE, Date.now().toString(), "utf8");
@@ -197,6 +207,13 @@ export async function runWorkerLoop() {
       const published = await processNextPublication();
       if (published) {
         console.log(JSON.stringify({ event: "publication_processed", publicationId: published.id, status: published.status, latencyMs: Date.now() - startedAt }));
+        continue;
+      }
+      await maybeScheduleApproved();
+      // Por último: escrever a pauta de um cliente nunca atrasa publicação nem geração avulsa.
+      const step = await processNextEditorialStep();
+      if (step) {
+        console.log(JSON.stringify({ event: "editorial_step", ...step, latencyMs: Date.now() - startedAt }));
         continue;
       }
     } catch (error) {

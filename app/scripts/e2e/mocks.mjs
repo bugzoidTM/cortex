@@ -19,6 +19,19 @@ http.createServer(async (q, s) => {
   const o = { id, chave: q.headers["x-idempotency-key"], type: "online", status: "action_required", status_detail: "waiting_transfer", external_reference: b.external_reference, total_amount: b.total_amount, last_updated_date: new Date().toISOString(), payer: b.payer, transactions: { payments: [{ id: "PAY" + id, amount: b.total_amount, status: "action_required", payment_method: { id: "pix", type: "bank_transfer", ticket_url: "https://www.mercadopago.com.br/sandbox/payments/" + b.external_reference + "/ticket", qr_code: "00020126PIXTESTE" + b.external_reference, qr_code_base64: vazio } }] } };
   orders.push(o); send(s, 201, o);
 }).listen(4010, "127.0.0.1");
+// Pauta do piloto: cada "Tema N" provoca um comportamento diferente da revisão.
+const base = "Explicação clara do assunto, com ressalva de que cada situação pede análise própria. ".repeat(8);
+function respostaDaPauta([sistema, usuario]) {
+  const s = sistema?.content ?? "", u = usuario?.content ?? "", n = Number(u.match(/^Tema: Tema (\d+)/m)?.[1]);
+  if (s.includes("planeja a pauta")) return "```json\n" + JSON.stringify({ posts: Array.from({ length: 12 }, (_, i) => ({ tema: `Tema ${i + 1}`, angulo: "o básico" })) }) + "\n```";
+  if (s.includes("escreve publicações")) {
+    const extra = n === 2 && !u.includes("reprovada na revisão") ? "Garantimos o resultado." : n === 3 ? "O prazo é de 5 anos." : n === 4 ? "Resultado garantido." : n === 5 ? "MARCA_IA_DUVIDA" : n === 6 ? "MARCA_IA_QUEBRADA" : u.includes("O cliente leu a versão anterior") ? "Versão com o ajuste pedido." : "";
+    const texto = `Post ${n}. ${extra} ${base}`;
+    return JSON.stringify({ linkedin: texto, instagram: texto, arte: `Título do post ${n}` });
+  }
+  if (s.includes("Você revisa publicações")) return u.includes("MARCA_IA_QUEBRADA") ? "Parece bom!" : JSON.stringify({ itens: u.includes("MARCA_IA_DUVIDA") ? [{ nivel: "vedado", trecho: "MARCA_IA_DUVIDA", motivo: "dúvida simulada" }] : [] });
+  return null;
+}
 let fail = false;
 http.createServer(async (q, s) => {
   if (q.url === "/_fail") { fail = true; return send(s, 200, {}); }
@@ -31,6 +44,20 @@ http.createServer(async (q, s) => {
     if (b.temperature !== undefined) return send(s, 400, { error: { message: "Unsupported value: 'temperature'" } });
   }
   if (fail) return send(s, 502, { error: "x" });
+  const pauta = respostaDaPauta(b?.messages ?? []);
+  if (pauta !== null) return send(s, 200, { choices: [{ message: { content: pauta } }], usage: { prompt_tokens: 900, completion_tokens: 600 } });
   send(s, 200, { choices: [{ message: { content: `## Post LinkedIn\nConteúdo gerado por ${b.model}` } }], usage: { prompt_tokens: 100, completion_tokens: 200 } });
 }).listen(4011, "127.0.0.1");
+// LinkedIn (4013): token, perfil e publicação.
+const publicados = [];
+http.createServer(async (q, s) => {
+  const caminho = new URL(q.url, "http://x").pathname;
+  if (caminho === "/_posts") return send(s, 200, publicados);
+  if (caminho.endsWith("/accessToken")) return send(s, 200, { access_token: "token-cliente", expires_in: 5184000, scope: "openid profile w_member_social" });
+  if (caminho.endsWith("/userinfo")) return send(s, 200, { sub: "abc123", name: "Cliente de Teste" });
+  if (caminho.endsWith("/images")) return send(s, 200, { value: { uploadUrl: "http://127.0.0.1:4013/_upload", image: "urn:li:image:1" } });
+  if (caminho === "/_upload") { q.resume(); return q.on("end", () => send(s, 201, {})); }
+  if (caminho.endsWith("/posts")) { publicados.push(await body(q)); s.setHeader("x-restli-id", `urn:li:share:${publicados.length}`); return send(s, 201, {}); }
+  send(s, 404, {});
+}).listen(4013, "127.0.0.1");
 console.log("MOCKS_PRONTOS");

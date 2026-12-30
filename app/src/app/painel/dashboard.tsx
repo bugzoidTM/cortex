@@ -14,6 +14,9 @@ import {
   SOCIAL_QUERY_MESSAGES,
   SUBSCRIPTION_STATUS_LABELS,
 } from "../components/console-copy";
+import { AccountSwitcher, ClienteSection, NewClientForm } from "./cliente";
+import { PautaSection } from "./pauta";
+import { Area, Card, CardEyebrow, Field, MiniStat, StatusPill } from "./ui";
 
 type Artifact = { id: string; title: string; content: string };
 type Generation = {
@@ -81,7 +84,7 @@ const PLATFORM_LIMITS: Record<Platform, { captionMax: number; imageAccept: strin
 };
 type LlmCredentialStatus = { configured: boolean; model: string | null; apiKeyPreview: string | null; trialActive: boolean; trialEndsAt: string | null };
 
-type Section = "criar" | "publicar" | "marca" | "conta";
+type Section = "criar" | "publicar" | "marca" | "conta" | "pauta" | "cliente" | "novo";
 
 const initialBriefing = {
   title: "Como usar IA para conteúdo local",
@@ -94,7 +97,7 @@ const initialCredential = { provider: "openai-compatible", baseUrl: "https://api
 
 export function Dashboard() {
   const [ready, setReady] = useState(false);
-  const [me, setMe] = useState<{ email: string; name: string | null } | null>(null);
+  const [me, setMe] = useState<{ email: string; name: string | null; tenantId: string; managed: boolean; canManageClients: boolean } | null>(null);
   const [section, setSection] = useState<Section>("criar");
 
   const [briefing, setBriefing] = useState(initialBriefing);
@@ -190,7 +193,8 @@ export function Dashboard() {
       }
       const session = await meRes.json();
       if (!alive) return;
-      setMe({ email: session.user.email, name: session.user.name });
+      setMe({ email: session.user.email, name: session.user.name, tenantId: session.tenantId, managed: session.managed, canManageClients: session.canManageClients });
+      if (session.managed) setSection("pauta");
       await Promise.all([loadBrand(), loadCredential(), loadJobs(), loadBilling(), loadSocial(), loadPublications()]);
       if (alive) setReady(true);
     })();
@@ -394,6 +398,8 @@ export function Dashboard() {
   }
 
   function connectSocial(platform: Platform) {
+    // Quem autoriza a rede de um cliente atendido é ele, pelo link da seção Cliente.
+    if (me?.managed) return setSection("cliente");
     window.location.href = `/api/social/${platform}/connect`;
   }
   async function disconnectSocial(platform: Platform) {
@@ -519,13 +525,20 @@ export function Dashboard() {
     );
   }
 
+  const managed = me?.managed ?? false;
   const NAV: Array<{ key: Section; label: string; hint: string }> = [
+    ...(managed
+      ? [
+          { key: "pauta" as const, label: "Pauta", hint: "Escrever, revisar, aprovar" },
+          { key: "cliente" as const, label: "Cliente", hint: "Identidade e conexão" },
+        ]
+      : []),
     { key: "criar", label: "Criar conteúdo", hint: "Briefing → pacote" },
     { key: "publicar", label: "Publicar", hint: "LinkedIn e Instagram" },
     { key: "marca", label: "Voz da marca", hint: "Tom e regras" },
     { key: "conta", label: "Conta", hint: "Plano e limite" },
   ];
-  const sectionTitle = NAV.find((n) => n.key === section)?.label ?? "";
+  const sectionTitle = section === "novo" ? "Novo cliente" : (NAV.find((n) => n.key === section)?.label ?? "");
 
   return (
     <div className="min-h-screen bg-[#071120] text-[#ECEFF4] lg:flex">
@@ -540,6 +553,8 @@ export function Dashboard() {
             <p className="truncate text-xs text-[#8FA3B8]">{me?.name || me?.email}</p>
           </div>
         </div>
+
+        <AccountSwitcher canCreate={me?.canManageClients ?? false} onCreate={() => setSection("novo")} />
 
         <nav className="flex gap-1 overflow-x-auto px-3 pb-2 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:pb-0">
           {NAV.map((item) => {
@@ -600,6 +615,9 @@ export function Dashboard() {
         </header>
 
         <div className="px-5 py-6 lg:px-8 lg:py-8">
+          {section === "pauta" && <PautaSection notify={setStatus} />}
+          {section === "cliente" && <ClienteSection notify={setStatus} linkedin={social?.linkedin} />}
+          {section === "novo" && <NewClientForm notify={setStatus} />}
           {section === "criar" && (
             <CriarSection
               briefing={briefing}
@@ -660,6 +678,7 @@ export function Dashboard() {
           {section === "conta" && (
             <ContaSection
               email={me?.email ?? ""}
+              managed={managed}
               billing={billing}
               subscription={subscription ?? null}
               subscriptionBlocked={Boolean(subscriptionBlocked)}
@@ -1139,6 +1158,7 @@ function MarcaSection(props: { brand: Brand; setBrand: (b: Brand) => void; save:
 type Credential = typeof initialCredential;
 function ContaSection(props: {
   email: string;
+  managed: boolean;
   billing: BillingState | null;
   subscription: BillingState["subscription"];
   subscriptionBlocked: boolean;
@@ -1260,7 +1280,7 @@ function ContaSection(props: {
         </form>
       </Card>}
 
-      <Card className="border-red-500/25">
+      {!props.managed && <Card className="border-red-500/25">
         <CardEyebrow tone="red">Excluir conta</CardEyebrow>
         <p className="mt-2 text-sm text-[#D6D3C4]">Remove sua conta e todos os dados (voz da marca, briefings, pacotes, publicações). Não dá para desfazer.</p>
         {!props.showDelete ? (
@@ -1280,13 +1300,14 @@ function ContaSection(props: {
             </div>
           </form>
         )}
-      </Card>
+      </Card>}
     </div>
   );
 }
 
 function planLabel(plan: string) {
   if (plan === "trial") return "Teste gratuito";
+  if (plan === "piloto") return "Cliente atendido (piloto)";
   return `Plano ${PLANS.find((item) => item.id === plan)?.name ?? plan}`;
 }
 
@@ -1299,79 +1320,6 @@ function PlanButtons({ busy, subscribe }: { busy: boolean; subscribe: (plan: Pla
           <span className="mt-1 block text-xs text-[#D6D3C4]">{plan.volume}</span>
         </button>
       ))}
-    </div>
-  );
-}
-
-/* ---------- UI compartilhada ---------- */
-
-function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <div className={`rounded-2xl border border-white/10 bg-[#0C1A2E] p-5 ${className}`}>{children}</div>;
-}
-
-function CardEyebrow({ children, tone = "blue" }: { children: React.ReactNode; tone?: "blue" | "amber" | "red" }) {
-  const color = tone === "amber" ? "text-[#F5A623]" : tone === "red" ? "text-red-300" : "text-[#7DC8F5]";
-  return <p className={`text-sm font-bold uppercase tracking-[0.2em] ${color}`}>{children}</p>;
-}
-
-function Field({
-  label,
-  value,
-  onChange,
-  type = "text",
-  minLength,
-  placeholder,
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  type?: string;
-  minLength?: number;
-  placeholder?: string;
-}) {
-  return (
-    <label className="block">
-      <span className="mb-1.5 block text-sm font-semibold text-[#ECEFF4]">{label}</span>
-      <input
-        className="w-full rounded-xl border border-white/10 bg-[#0A1728] px-4 py-3 text-[#ECEFF4] outline-none transition focus:border-[#F5A623]"
-        type={type}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        minLength={minLength}
-        placeholder={placeholder}
-        required
-      />
-    </label>
-  );
-}
-
-function Area({ label, value, onChange, rows = 3, minLength, placeholder }: { label: string; value: string; onChange: (v: string) => void; rows?: number; minLength?: number; placeholder?: string }) {
-  return (
-    <label className="block">
-      <span className="mb-1.5 block text-sm font-semibold text-[#ECEFF4]">{label}</span>
-      <textarea
-        className="w-full rounded-xl border border-white/10 bg-[#0A1728] px-4 py-3 text-[#ECEFF4] outline-none transition focus:border-[#F5A623]"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        rows={rows}
-        minLength={minLength}
-        placeholder={placeholder}
-        required={minLength !== undefined}
-      />
-    </label>
-  );
-}
-
-function StatusPill({ status, labels, tone }: { status: string; labels: Record<string, string>; tone: "good" | "bad" | "wait" }) {
-  const cls = tone === "bad" ? "bg-red-500/15 text-red-300" : tone === "good" ? "bg-emerald-500/15 text-emerald-300" : "bg-[#2487D8]/15 text-[#7DC8F5]";
-  return <span className={`rounded-full px-3 py-1 text-xs font-bold ${cls}`}>{labels[status] ?? status}</span>;
-}
-
-function MiniStat({ label, value }: { label: string; value: string | number }) {
-  return (
-    <div className="rounded-xl border border-white/8 bg-[#0A1728] p-3">
-      <p className="text-2xl font-black text-[#F5A623]">{value}</p>
-      <p className="mt-0.5 text-xs text-[#8FA3B8]">{label}</p>
     </div>
   );
 }

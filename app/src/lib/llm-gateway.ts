@@ -1,5 +1,6 @@
 import { getActiveLlmProviderConfig } from "./llm-provider-config";
 import { postManagedChat } from "./openai-chat";
+import { prisma } from "./prisma";
 import { postJsonToPublicUrl } from "./public-http";
 import { getActiveTenantLlmCredential } from "./tenant-llm-credential";
 import type { CreateJobInput } from "./cortex-mvp";
@@ -152,6 +153,67 @@ export async function generateContentPackageArtifact(
     throw new LlmGenerationError(reason);
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+// Conversa que devolve JSON, com o uso registrado no consumo do cliente. Falha vira
+// LlmGenerationError: quem chama decide se tenta de novo, nunca segue com resposta inventada.
+export async function generateJson(tenantId: string, systemPrompt: string, userPrompt: string, maxTokens: number): Promise<unknown> {
+  const startedAt = Date.now();
+  const credential = await getActiveTenantLlmCredential(tenantId);
+  const config = await getActiveLlmProviderConfig(tenantId);
+  const own = Boolean(credential?.trialActive);
+  const apiKey = credential?.apiKey ?? config?.apiKey;
+  const baseUrl = own ? credential?.baseUrl : config?.baseUrl;
+  const model = own ? credential?.model : config?.model;
+  if (!apiKey || !baseUrl || !model) throw new LlmGenerationError("missing_openai_compatible_config");
+
+  const messages = [
+    { role: "system", content: systemPrompt },
+    { role: "user", content: userPrompt },
+  ];
+  let response;
+  try {
+    response = await postChatCompletion({ baseUrl, apiKey, model, maxTokens, messages }, AbortSignal.timeout(120_000), own);
+  } catch {
+    throw new LlmGenerationError("openai_compatible_exception");
+  }
+  if (!isOkStatus(response.status)) throw new LlmGenerationError(`openai_compatible_http_${response.status}`);
+
+  let payload: OpenAICompatibleResponse;
+  try {
+    payload = JSON.parse(response.text) as OpenAICompatibleResponse;
+  } catch {
+    throw new LlmGenerationError("invalid_openai_compatible_json");
+  }
+  const content = payload.choices?.[0]?.message?.content?.trim() ?? "";
+  const inputTokens = payload.usage?.prompt_tokens ?? estimateTokens(JSON.stringify(messages));
+  const outputTokens = payload.usage?.completion_tokens ?? estimateTokens(content);
+  const inputCostPer1M = own ? "0" : (config?.inputCostPer1M ?? "0");
+  const outputCostPer1M = own ? "0" : (config?.outputCostPer1M ?? "0");
+  await prisma.lLMUsageLedger.create({
+    data: {
+      tenantId,
+      provider: own ? `${credential!.provider}-byokTrial` : config!.provider,
+      model,
+      llmProviderConfigId: own ? null : config!.id,
+      inputTokens,
+      outputTokens,
+      inputCostPer1M,
+      outputCostPer1M,
+      costUsd: estimateCostUsd(inputTokens, outputTokens, inputCostPer1M, outputCostPer1M),
+      latencyMs: Date.now() - startedAt,
+      status: "completed",
+    },
+  });
+
+  // Alguns modelos embrulham o JSON em cerca de código ou texto: fica só o objeto.
+  const start = content.indexOf("{");
+  const end = content.lastIndexOf("}");
+  try {
+    return JSON.parse(content.slice(start, end + 1));
+  } catch {
+    throw new LlmGenerationError("invalid_model_json");
   }
 }
 

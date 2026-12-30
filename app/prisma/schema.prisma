@@ -29,6 +29,10 @@ model Tenant {
   socialConnections  SocialConnection[]
   publications       Publication[]
   mediaAssets        MediaAsset[]
+  clientProfile      ClientProfile?
+  editorialPlans     EditorialPlan[]
+  editorialPosts     EditorialPost[]
+  clientLinks        ClientLink[]
 }
 
 model TenantLlmCredential {
@@ -106,11 +110,13 @@ model TenantMembership {
 }
 
 model Session {
-  id        String   @id @default(cuid())
-  userId    String
-  tokenHash String   @unique
-  expiresAt DateTime
-  createdAt DateTime @default(now())
+  id             String   @id @default(cuid())
+  userId         String
+  tokenHash      String   @unique
+  expiresAt      DateTime
+  // Cliente aberto no momento. Só vale se o usuário for membro dele (conferido a cada leitura).
+  activeTenantId String?
+  createdAt      DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -174,22 +180,22 @@ model Subscription {
 }
 
 model PaymentInvoice {
-  id                 String        @id @default(cuid())
-  tenantId           String
-  subscriptionId     String?
+  id               String        @id @default(cuid())
+  tenantId         String
+  subscriptionId   String?
   // As colunas guardam o nome antigo (Woovi) para o banco não mudar na troca de gateway.
-  correlationId      String        @unique @map("wooviCorrelationID")
-  providerChargeId   String?       @map("wooviChargeId")
-  status             InvoiceStatus @default(PENDING)
-  amountCents        Int
-  paymentLinkUrl     String?
-  brCode             String?
-  qrCodeImage        String?
-  paidAt             DateTime?
-  expiresAt          DateTime?
-  rawPayload         Json?
-  createdAt          DateTime      @default(now())
-  updatedAt          DateTime      @updatedAt
+  correlationId    String        @unique @map("wooviCorrelationID")
+  providerChargeId String?       @map("wooviChargeId")
+  status           InvoiceStatus @default(PENDING)
+  amountCents      Int
+  paymentLinkUrl   String?
+  brCode           String?
+  qrCodeImage      String?
+  paidAt           DateTime?
+  expiresAt        DateTime?
+  rawPayload       Json?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
 
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
@@ -309,14 +315,17 @@ model Publication {
   lockedAt        DateTime?
   publishedAt     DateTime?
   error           String?
+  editorialPostId String?
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
 
-  tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  connection SocialConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
-  artifact   Artifact?         @relation(fields: [artifactId], references: [id], onDelete: SetNull)
-  mediaAsset MediaAsset?       @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+  editorialPost EditorialPost?    @relation(fields: [editorialPostId], references: [id], onDelete: SetNull)
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connection    SocialConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  artifact      Artifact?         @relation(fields: [artifactId], references: [id], onDelete: SetNull)
+  mediaAsset    MediaAsset?       @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
 
+  @@unique([editorialPostId, platform])
   @@index([status, scheduledFor])
   @@index([tenantId, createdAt])
 }
@@ -328,6 +337,7 @@ model MediaAsset {
   tenantId  String
   mimeType  String
   bytes     Bytes
+  keep      Boolean  @default(false) // logo e artes da pauta: fora da limpeza automática
   createdAt DateTime @default(now())
 
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -404,4 +414,133 @@ enum PublicationStatus {
   PUBLISHED
   FAILED
   CANCELLED
+}
+
+// Cliente atendido pela equipe (piloto): identidade profissional, marca e ritmo de publicação.
+model ClientProfile {
+  tenantId         String   @id
+  profession       String // texto livre; o perfil de regras sai dela em lib/professions.ts
+  professionalName String
+  registration     String   @default("") // registro no conselho, quando a profissão tiver
+  areas            String
+  networks         String[] @default(["linkedin"])
+  weekdays         Int[]    @default([1, 3, 5])
+  postTime         String   @default("09:00")
+  primaryColor     String   @default("#14213D")
+  accentColor      String   @default("#C8A24A")
+  logoAssetId      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+enum EditorialPlanStatus {
+  PLANNING
+  READY
+  FAILED
+}
+
+model EditorialPlan {
+  id              String              @id @default(cuid())
+  tenantId        String
+  startsOn        String // AAAA-MM-DD, horário de Brasília
+  guidance        String              @default("")
+  status          EditorialPlanStatus @default(PLANNING)
+  attempts        Int                 @default(0)
+  lockedAt        DateTime?
+  retryAt         DateTime?
+  error           String?
+  createdByUserId String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  tenant Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  posts  EditorialPost[]
+  links  ClientLink[]
+
+  @@unique([tenantId, startsOn])
+  @@index([status, retryAt])
+}
+
+enum EditorialPostStatus {
+  WRITING
+  REVIEWING
+  BLOCKED
+  READY
+  SENT
+  CHANGES
+  APPROVED
+  SCHEDULED
+  FAILED
+  DISCARDED
+}
+
+model EditorialPost {
+  id            String              @id @default(cuid())
+  tenantId      String
+  planId        String
+  position      Int
+  theme         String
+  angle         String              @default("")
+  networks      String[]
+  scheduledFor  DateTime
+  linkedinText  String              @default("")
+  instagramText String              @default("")
+  artTitle      String              @default("")
+  mediaAssetId  String?
+  status        EditorialPostStatus @default(WRITING)
+  findings      Json                @default("[]")
+  releaseNote   String? // por que uma pessoa liberou o que a revisão deixou em dúvida
+  contentHash   String              @default("") // o que o cliente aprova é exatamente este conteúdo
+  version       Int                 @default(0)
+  attempts      Int                 @default(0)
+  lockedAt      DateTime?
+  retryAt       DateTime?
+  error         String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan         EditorialPlan       @relation(fields: [planId], references: [id], onDelete: Cascade)
+  decisions    EditorialDecision[]
+  publications Publication[]
+
+  @@index([planId, position])
+  @@index([status, retryAt])
+  @@index([tenantId, scheduledFor])
+}
+
+// Registro permanente de quem decidiu, quando e sobre qual conteúdo.
+model EditorialDecision {
+  id          String   @id @default(cuid())
+  postId      String
+  linkId      String?
+  action      String // "approve" | "changes" | "release"
+  name        String
+  comment     String?
+  contentHash String
+  createdAt   DateTime @default(now())
+
+  post EditorialPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId, createdAt])
+}
+
+// Links sem senha enviados ao cliente. Só o hash fica guardado.
+model ClientLink {
+  id              String    @id @default(cuid())
+  tenantId        String
+  planId          String?
+  kind            String // "approval" | "connect"
+  tokenHash       String    @unique
+  createdByUserId String
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  tenant Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan   EditorialPlan? @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, kind])
 }

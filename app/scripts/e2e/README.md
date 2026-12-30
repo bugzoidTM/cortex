@@ -8,4 +8,5 @@ Exercita cadastro, pagamento e liberação sem tocar em produção: Postgres loc
 4. `npx prisma migrate deploy` e aponte a IA para o simulador (a migração cadastra o endereço real):
    `UPDATE "LLMProviderConfig" SET "baseUrl"='http://127.0.0.1:4011/v1', model='modelo-gerenciado';`
 5. `npx next build && npx next start -p 3100` e, em outro terminal, `npx tsx src/lib/job-worker.ts`
-6. `node scripts/e2e/fluxo-pagamento.mjs` e `npx tsx scripts/e2e/ciclo-cobranca.ts`
+6. Para o piloto de clientes, inicie a web e o worker com `NODE_OPTIONS=--import file:///<caminho>/scripts/e2e/linkedin-local.mjs`, `LINKEDIN_CLIENT_ID=x`, `LINKEDIN_CLIENT_SECRET=x` e `CORTEX_SUPERUSER_EMAILS=admin-local@example.test`; depois rode `npx tsx scripts/e2e/piloto-clientes.ts` e `npm run test:compliance`.
+7. `node scripts/e2e/fluxo-pagamento.mjs` e `npx tsx scripts/e2e/ciclo-cobranca.ts`

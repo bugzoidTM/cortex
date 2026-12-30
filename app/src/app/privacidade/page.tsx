@@ -34,6 +34,7 @@ export default function PrivacidadePage() {
             <li><strong>Conteúdo de uso:</strong> perfil de voz da marca, briefings, temas, contexto e pacotes gerados.</li>
             <li><strong>Chave de API própria (teste):</strong> se você usa o teste de 14 dias, sua chave de API fica armazenada apenas criptografada (AES-256-GCM) e expira automaticamente.</li>
             <li><strong>Redes sociais conectadas:</strong> identificação e nome da conta e a autorização de acesso (criptografada), além do texto, da imagem e do resultado de cada publicação feita pelo Cortex. Usamos esses dados só para mostrar a conta conectada, publicar o que você aprovar e registrar o resultado.</li>
+            <li><strong>Aprovação por link:</strong> quando atendemos você com a pauta de publicações, guardamos o nome de quem aprovou ou pediu ajuste, o comentário, a data e a identificação do conteúdo avaliado, para comprovar a decisão.</li>
             <li><strong>Operacionais:</strong> registros de uso, custo estimado, tokens, logs técnicos e endereço IP em eventos de segurança (ex.: limite de login).</li>
           </ul>
         </div>

@@ -1,4 +1,5 @@
-import { getCurrentSession } from "@/lib/auth";
+import { getCurrentSession, isSuperuserEmail } from "@/lib/auth";
+import { OPERATOR_ROLE } from "@/lib/clients";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,9 @@ export async function GET() {
     authenticated: true,
     user: { id: session.userId, email: session.email, name: session.name },
     tenantId: session.tenantId,
+    tenantName: session.tenantName,
     role: session.role,
+    managed: session.role === OPERATOR_ROLE,
+    canManageClients: isSuperuserEmail(session.email),
   });
 }

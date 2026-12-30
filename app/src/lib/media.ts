@@ -4,9 +4,9 @@ import { prisma } from "./prisma";
 // Guardamos o JPEG no banco (compartilhado entre web e worker) e servimos em
 // /api/media/{id} — o id (cuid) funciona como capability; a imagem vai a público mesmo.
 
-export async function storeMediaAsset(tenantId: string, bytes: ArrayBuffer, mimeType: string): Promise<string> {
+export async function storeMediaAsset(tenantId: string, bytes: ArrayBuffer, mimeType: string, keep = false): Promise<string> {
   const asset = await prisma.mediaAsset.create({
-    data: { tenantId, mimeType, bytes: Buffer.from(bytes) },
+    data: { tenantId, mimeType, bytes: Buffer.from(bytes), keep },
     select: { id: true },
   });
   return asset.id;
@@ -29,6 +29,7 @@ export async function pruneOldMediaAssets(now = new Date()) {
   const cutoff = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000);
   const result = await prisma.mediaAsset.deleteMany({
     where: {
+      keep: false,
       createdAt: { lt: cutoff },
       publications: { none: { status: { in: ["PENDING", "PUBLISHING"] } } },
     },

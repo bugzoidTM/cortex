@@ -1,5 +1,6 @@
 import { AuthRequiredError, destroyCurrentSession, requireCurrentSession, verifyPassword } from "@/lib/auth";
 import { notifyAlert } from "@/lib/alerts";
+import { OPERATOR_ROLE } from "@/lib/clients";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, getClientIp, ipRateLimitKey, RateLimitExceededError } from "@/lib/rate-limit";
 import { z } from "zod";
@@ -36,6 +37,11 @@ export async function POST(request: Request) {
 
     if (!verifyPassword(parsed.data.password, user.passwordHash)) {
       return Response.json({ ok: false, error: "invalid_credentials" }, { status: 401 });
+    }
+
+    // Conta de operador não some levando junto os clientes que ele atende.
+    if (user.memberships.some((membership) => membership.role === OPERATOR_ROLE)) {
+      return Response.json({ ok: false, error: "has_managed_clients" }, { status: 409 });
     }
 
     const soleTenantIds = user.memberships

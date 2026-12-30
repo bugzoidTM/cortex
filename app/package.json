@@ -21,7 +21,8 @@
     "test:admin-panel": "node scripts/test-admin-panel-contract.mjs",
     "test:production-hardening": "node scripts/test-production-hardening-contract.mjs",
     "test:byok-trial": "node scripts/test-byok-trial-contract.mjs",
-    "test:self-service-billing": "node scripts/test-self-service-billing-contract.mjs"
+    "test:self-service-billing": "node scripts/test-self-service-billing-contract.mjs",
+    "test:compliance": "tsx scripts/test-compliance.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.1",
@@ -31,6 +32,7 @@
     "prisma": "^6.19.1",
     "react": "19.2.4",
     "react-dom": "19.2.4",
+    "sharp": "0.34.5",
     "tsx": "^4.22.4",
     "zod": "^4.4.3"
   },
