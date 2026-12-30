@@ -30,6 +30,14 @@ export function AuthCard() {
     setRecovering(true);
   }, []);
 
+  // Quem chega por "Começar teste" (#testar) já encontra a aba de cadastro aberta.
+  useEffect(() => {
+    const open = () => { if (window.location.hash === "#testar") { setRecovering(false); setTab("register"); } };
+    open();
+    window.addEventListener("hashchange", open);
+    return () => window.removeEventListener("hashchange", open);
+  }, []);
+
   // Se já houver sessão ativa, oferece ir direto ao painel.
   const [alreadyIn, setAlreadyIn] = useState(false);
   useEffect(() => {
@@ -62,7 +70,7 @@ export function AuthCard() {
   }
 
   return (
-    <div className="rounded-[1.75rem] border border-[#2487D8]/25 bg-[#0C1A2E] p-6 shadow-2xl shadow-black/30">
+    <div id="testar" className="scroll-mt-6 rounded-[1.75rem] border border-[#2487D8]/25 bg-[#0C1A2E] p-6 shadow-2xl shadow-black/30">
       <p className="text-sm font-bold uppercase tracking-[0.24em] text-[#7DC8F5]">Acesso</p>
       <h3 className="mt-2 text-2xl font-black">Entrar no Cortex</h3>
 

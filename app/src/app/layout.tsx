@@ -16,14 +16,14 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://cortex.nutef.com"),
   title: "Cortex — Plataforma de conteúdo com IA",
   description:
-    "Plataforma da Nutef para gerar pacotes de conteúdo em português no tom da marca, com revisão humana e controle de consumo.",
+    "Pauta de 12 posts para o seu perfil profissional: temas, textos revisados e arte com as suas cores. Você aprova e o Cortex publica no LinkedIn.",
   alternates: {
     canonical: "/",
   },
   openGraph: {
     title: "Cortex — Plataforma de conteúdo com IA",
     description:
-      "Gere pacotes de conteúdo em português, no tom da marca, com aprovação humana e controle de consumo.",
+      "12 posts escritos, revisados e com arte para o seu perfil profissional. Nada sai sem a sua aprovação.",
     url: "https://cortex.nutef.com/",
     siteName: "Cortex by Nutef",
     locale: "pt_BR",

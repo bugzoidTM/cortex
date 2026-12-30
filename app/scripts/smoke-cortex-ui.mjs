@@ -13,14 +13,16 @@ const requiredTexts = [
   "Como funciona",
   "Planos e acesso",
   "Entrar no Cortex",
+  "12 posts escritos, revisados e com arte",
+  "O teste pede a sua própria chave de IA",
   "Começar teste grátis de 14 dias",
   "Testar 14 dias grátis",
   "Pacote de conteúdo com IA",
   "Voz da marca",
   "Controle de consumo",
   "Para equipes que precisam publicar com consistência",
-  "Self-service com Pix",
-  "Criar conta e pagar com Pix",
+  "Assinar um plano",
+  "Gerar Pix",
   "Cortex — Plataforma de conteúdo com IA",
 ];
 

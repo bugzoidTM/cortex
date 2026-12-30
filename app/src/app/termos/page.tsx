@@ -60,7 +60,7 @@ export default function TermosPage() {
         <div>
           <h2 className="text-xl font-bold text-[#ECEFF4]">5. Planos, preço e pagamento</h2>
           <ul className="list-disc space-y-1 pl-6">
-            <li>O preço e o volume de cada plano aparecem antes da contratação. O volume mensal é medido em tokens (a unidade de texto processada pela IA); a quantidade de pacotes informada é uma estimativa. O que não for usado no mês não acumula.</li>
+            <li>O preço e o volume de cada plano aparecem antes da contratação. O volume mensal é medido em tokens (a unidade de texto processada pela IA); a quantidade de pautas e pacotes informada é uma estimativa. O que não for usado no mês não acumula.</li>
             <li>O pagamento é por Pix, processado pelo Mercado Pago. Cada pagamento libera 30 dias de uso, contados da confirmação. O acesso é liberado automaticamente quando o Mercado Pago confirma o pagamento.</li>
             <li><strong>Não há débito automático.</strong> Perto do vencimento enviamos por e-mail um novo Pix. Se você não pagar, o acesso continua por mais 5 dias e depois a geração e a publicação são suspensas até a regularização. Seus dados não são apagados por isso.</li>
             <li>Mudança de preço ou de volume é avisada por e-mail com pelo menos 30 dias de antecedência e só vale para os períodos seguintes.</li>
