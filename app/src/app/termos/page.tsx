@@ -7,7 +7,7 @@ export const metadata: Metadata = {
 };
 
 const LAST_UPDATE = "10 de julho de 2026";
-const PROVIDER = "Nutef — Núcleo de Tecnologias Futuras";
+const PROVIDER = "NUCLEO DE TECNOLOGIAS FUTURAS LTDA (Nutef), CNPJ 61.348.590/0001-32";
 const CONTACT_EMAIL = "contato@nutef.com";
 
 export default function TermosPage() {

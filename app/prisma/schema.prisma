@@ -290,7 +290,7 @@ model SocialConnection {
 model Publication {
   id              String            @id @default(cuid())
   tenantId        String
-  connectionId    String
+  connectionId    String? // null = rede desconectada depois; o histórico permanece
   artifactId      String?
   platform        String // "linkedin" | "instagram"
   authorUrn       String
@@ -308,10 +308,10 @@ model Publication {
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
 
-  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  connection SocialConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
-  artifact   Artifact?        @relation(fields: [artifactId], references: [id], onDelete: SetNull)
-  mediaAsset MediaAsset?      @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
+  tenant     Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  connection SocialConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  artifact   Artifact?         @relation(fields: [artifactId], references: [id], onDelete: SetNull)
+  mediaAsset MediaAsset?       @relation(fields: [mediaAssetId], references: [id], onDelete: SetNull)
 
   @@index([status, scheduledFor])
   @@index([tenantId, createdAt])

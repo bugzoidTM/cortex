@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { accessErrorResponse, assertTenantAccess, isTrialTenant } from "@/lib/access";
 import { AuthRequiredError, requireCurrentSession } from "@/lib/auth";
 import { buildImagePrompt, generateImage, ImageGenError, isImageGenConfigured } from "@/lib/image-gen";
 import { IG_MAX_IMAGE_BYTES } from "@/lib/instagram";
@@ -23,7 +24,10 @@ export async function POST(request: Request) {
     if (!isImageGenConfigured()) {
       return Response.json({ ok: false, error: "image_gen_not_configured" }, { status: 503 });
     }
-    await checkRateLimit({ key: `image_gen:${session.tenantId}`, action: "image_gen", limit: 30, windowSeconds: 24 * 60 * 60 });
+    await assertTenantAccess(session.tenantId, { needsAi: true });
+    // A cota do gerador de imagem é compartilhada: o teste gratuito tem um teto menor.
+    const limit = (await isTrialTenant(session.tenantId)) ? 5 : 30;
+    await checkRateLimit({ key: `image_gen:${session.tenantId}`, action: "image_gen", limit, windowSeconds: 24 * 60 * 60 });
 
     const parsed = bodySchema.parse(await request.json().catch(() => ({})));
     let base = parsed.prompt;
@@ -60,6 +64,8 @@ export async function POST(request: Request) {
     if (error instanceof AuthRequiredError) {
       return Response.json({ ok: false, error: "auth_required" }, { status: 401 });
     }
+    const blocked = accessErrorResponse(error);
+    if (blocked) return blocked;
     if (error instanceof z.ZodError) {
       return Response.json({ ok: false, error: "invalid_input" }, { status: 400 });
     }

@@ -1,9 +1,12 @@
 import { AuthRequiredError, requireCurrentSession } from "@/lib/auth";
 import {
+  CheckoutConflictError,
+  createCheckoutForSession,
   ensureUsablePaymentLink,
   getTenantBillingSummary,
   setSubscriptionCancelAtPeriodEnd,
 } from "@/lib/billing";
+import { checkoutErrorResponse } from "@/lib/checkout-errors";
 import { checkRateLimit, getClientIp, ipRateLimitKey, RateLimitExceededError } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
 import { TRIAL_PLAN, trialEndsAtFor } from "@/lib/trial";
@@ -11,17 +14,23 @@ import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
-const actionSchema = z.object({
-  action: z.enum(["cancel", "resume", "regenerate_invoice"]),
-});
+const actionSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.enum(["cancel", "resume", "regenerate_invoice"]) }),
+  z.object({ action: z.literal("subscribe"), plan: z.enum(["starter", "pro"]) }),
+]);
 
-function handleBillingError(error: unknown) {
+async function handleBillingError(error: unknown) {
   if (error instanceof AuthRequiredError) {
     return Response.json({ ok: false, error: "auth_required" }, { status: 401 });
   }
   if (error instanceof RateLimitExceededError) {
     return Response.json({ ok: false, error: "rate_limited", retryAfterSeconds: error.retryAfterSeconds }, { status: 429 });
   }
+  if (error instanceof CheckoutConflictError) {
+    return Response.json({ ok: false, error: "tenant_already_subscribed" }, { status: 409 });
+  }
+  const failed = await checkoutErrorResponse(error);
+  if (failed) return failed;
   throw error;
 }
 
@@ -53,6 +62,11 @@ export async function POST(request: Request) {
     const parsed = actionSchema.safeParse(body);
     if (!parsed.success) {
       return Response.json({ ok: false, error: "invalid_input" }, { status: 400 });
+    }
+
+    if (parsed.data.action === "subscribe") {
+      const checkout = await createCheckoutForSession(session.userId, session.tenantId, parsed.data.plan);
+      return Response.json({ ok: true, paymentLinkUrl: checkout.paymentLinkUrl, subscription: await getTenantBillingSummary(session.tenantId) }, { status: 201 });
     }
 
     if (parsed.data.action === "cancel" || parsed.data.action === "resume") {

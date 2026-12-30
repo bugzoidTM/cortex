@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { handleWooviChargeCompleted } from "@/lib/billing";
 import { notifyAlert } from "@/lib/alerts";
 import { getWooviWebhookSecret } from "@/lib/woovi";
@@ -15,6 +16,11 @@ type WooviWebhookBody = {
 
 function extractCorrelationID(payload: WooviWebhookBody) {
   return payload.charge?.correlationID ?? payload.pix?.charge?.correlationID ?? payload.correlationID ?? null;
+}
+
+function sameSecret(received: string, expected: string) {
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return timingSafeEqual(digest(received), digest(expected));
 }
 
 function isRecordNotFound(error: unknown) {
@@ -51,8 +57,8 @@ export async function POST(request: Request) {
   if (!expectedSecret && process.env.NODE_ENV === "production") {
     return Response.json({ ok: false, error: "webhook_secret_not_configured", secretEnv: WEBHOOK_SECRET_ENV }, { status: 500 });
   }
-  const receivedSecret = request.headers.get("authorization")?.trim();
-  if (expectedSecret && receivedSecret !== expectedSecret) {
+  const receivedSecret = request.headers.get("authorization")?.trim() ?? "";
+  if (expectedSecret && !sameSecret(receivedSecret, expectedSecret)) {
     return Response.json({ ok: false, error: "invalid_webhook_authorization", secretEnv: WEBHOOK_SECRET_ENV }, { status: 401 });
   }
 

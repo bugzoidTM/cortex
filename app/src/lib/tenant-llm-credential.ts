@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "./prisma";
+import { isAllowedPublicUrl } from "./public-http";
 import { readSecretEnv } from "./runtime-config";
 
 export const TRIAL_DAYS = 14;
@@ -8,7 +9,7 @@ const ENCRYPTION_SECRET_ENV = "CORTEX_BYOK_ENCRYPTION_SECRET";
 
 export const tenantLlmCredentialInputSchema = z.object({
   provider: z.string().min(2).max(80).default("openai-compatible"),
-  baseUrl: z.string().url(),
+  baseUrl: z.string().trim().url().refine(isAllowedPublicUrl, "base_url_not_allowed"),
   model: z.string().min(2).max(120),
   apiKey: z.string().min(8).max(4096),
 });

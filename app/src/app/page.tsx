@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AuthCard } from "./components/auth-card";
+import { PLANS } from "./components/plans";
 import { SelfServiceCheckout } from "./components/self-service-checkout";
 
 const outcomes = [
@@ -47,12 +48,18 @@ const socialFlow = [
   },
 ];
 
-const packageItems = ["Post para Instagram", "Post para LinkedIn", "Roteiro curto", "Outline de carrossel", "Legendas", "E-mail/newsletter", "Notas de revisão"];
+// Mesmos itens pedidos à IA em lib/llm-gateway.ts (buildMessages).
+const packageItems = ["Post para LinkedIn", "Roteiro para Reels e TikTok", "Estrutura de carrossel", "Três legendas curtas", "Cinco ganchos de abertura", "E-mail ou newsletter", "Checklist e notas de revisão"];
 
 const pricing = [
-  ["Teste de 14 dias", "use sua própria chave API", "O usuário pode validar o Cortex com uma chave OpenAI-compatible própria; a chave fica criptografada, mascarada na tela e expira automaticamente ao fim do teste."],
-  ["Planos pagos", "Modelo gerenciado pela Nutef", "Nos planos pagos, sua conta usa o modelo gerenciado pela Nutef, com limite mensal de conteúdo e uso acompanhado."],
-  ["Operação", "Cuidada pela Nutef", "A Nutef acompanha o uso, o modelo e o custo de cada conta para manter a operação saudável."],
+  { title: "Teste de 14 dias", value: "Grátis", body: "Sem cartão. Você usa a sua própria chave de API (OpenAI ou compatível), que fica criptografada e é desativada no fim do teste.", href: "#acesso", cta: "Começar o teste" },
+  ...PLANS.map((plan) => ({
+    title: plan.name,
+    value: `${plan.price} por mês`,
+    body: `IA incluída, sem configurar nada: ${plan.volume}. Pagamento por Pix a cada mês, cancele quando quiser.`,
+    href: `/?plano=${plan.id}#assinar`,
+    cta: `Assinar o ${plan.name}`,
+  })),
 ];
 
 export default function Home() {
@@ -115,10 +122,10 @@ export default function Home() {
                 <span className="rounded-full bg-[#F5A623]/15 px-3 py-1 text-sm font-semibold text-[#F5A623]">IA + humano</span>
               </div>
               <div className="space-y-3">
-                {packageItems.map((item, index) => (
+                {packageItems.map((item) => (
                   <div key={item} className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#142A42] px-4 py-3">
                     <span>{item}</span>
-                    <span className={index < 4 ? "text-[#1B9DE0]" : "text-[#D6D3C4]"}>{index < 4 ? "gerado" : "incluído"}</span>
+                    <span className="text-[#1B9DE0]">incluído</span>
                   </div>
                 ))}
               </div>
@@ -192,13 +199,12 @@ export default function Home() {
             <p className="text-sm font-bold uppercase tracking-[0.25em] text-[#2487D8]">Acesso ao produto</p>
             <h2 className="mt-4 text-4xl font-black tracking-tight">Entre na sua conta ou comece seu teste de 14 dias.</h2>
             <p className="mt-5 leading-8 text-[#D6D3C4]">
-              O Cortex organiza tudo por marca. Se você já tem conta, entre abaixo. Se ainda não tem, crie a conta de
-              teste de 14 dias — sem pagamento, usando a sua própria chave de API — ou assine um plano pago com Pix, em
-              que o modelo gerenciado pela Nutef já vem configurado.
+              Já tem conta? Entre. Se está chegando agora, há dois caminhos: testar grátis por 14 dias com a sua própria
+              chave de API, ou assinar um plano com Pix e usar a IA incluída.
             </p>
             <div className="mt-8 rounded-[1.5rem] border border-[#F5A623]/20 bg-[#F5A623]/10 p-6 text-[#F9E6BC]">
-              <h3 className="font-black">Self-service com Pix</h3>
-              <p className="mt-3 text-sm leading-6">Novas marcas podem começar pelo checkout Pix. Assim que o pagamento é confirmado, sua conta é liberada automaticamente.</p>
+              <h3 className="font-black">Pagou, liberou</h3>
+              <p className="mt-3 text-sm leading-6">Assim que o Pix é confirmado, o painel abre sozinho. Não é preciso enviar comprovante.</p>
             </div>
           </div>
           <div className="grid gap-6">
@@ -211,18 +217,19 @@ export default function Home() {
       <section id="planos" className="px-6 py-16 sm:px-10 lg:px-16">
         <div className="mx-auto max-w-7xl rounded-[2rem] border border-[#2487D8]/20 bg-[#0C1A2E] p-8 lg:p-10">
           <p className="text-sm font-bold uppercase tracking-[0.25em] text-[#2487D8]">Planos e acesso</p>
-          <h2 className="mt-4 max-w-3xl text-4xl font-black tracking-tight">Preço previsível, limite de uso e acompanhamento operacional.</h2>
+          <h2 className="mt-4 max-w-3xl text-4xl font-black tracking-tight">Teste de graça ou assine por Pix, sem fidelidade.</h2>
           <div className="mt-8 grid gap-4 md:grid-cols-3">
-            {pricing.map(([title, value, body]) => (
-              <article key={title} className="rounded-2xl border border-white/10 bg-[#071120]/75 p-5">
+            {pricing.map(({ title, value, body, href, cta }) => (
+              <article key={title} className="flex flex-col rounded-2xl border border-white/10 bg-[#071120]/75 p-5">
                 <p className="text-sm font-bold uppercase tracking-[0.18em] text-[#7DC8F5]">{title}</p>
                 <h3 className="mt-3 text-2xl font-black text-[#F5A623]">{value}</h3>
-                <p className="mt-4 text-sm leading-6 text-[#D6D3C4]">{body}</p>
+                <p className="mb-5 mt-4 text-sm leading-6 text-[#D6D3C4]">{body}</p>
+                <a className="mt-auto rounded-full border border-[#F5A623]/50 px-5 py-2.5 text-center text-sm font-bold text-[#F5A623] transition hover:bg-[#F5A623] hover:text-[#071120]" href={href}>{cta}</a>
               </article>
             ))}
           </div>
           <p className="mt-6 text-sm leading-6 text-[#D6D3C4]">
-            Para uma proposta comercial, a Nutef define o plano conforme volume esperado, número de marcas/usuários e necessidade de suporte no processo editorial.
+            Precisa de mais volume ou de várias marcas? Escreva para <a className="font-semibold text-[#F5A623] underline" href="mailto:contato@nutef.com">contato@nutef.com</a>.
           </p>
         </div>
       </section>

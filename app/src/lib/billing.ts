@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { createWooviCharge } from "./woovi";
+import { createWooviCharge, getWooviCharge } from "./woovi";
 import { sendTransactionalEmail } from "./email";
 import { hashPassword, isSuperuserEmail, verifyPassword } from "./auth";
 import { notifyAlert } from "./alerts";
 import { prisma } from "./prisma";
+import { isValidTaxId, normalizeTaxId } from "./tax-id";
 
 export const SELF_SERVICE_PLANS = {
   starter: { name: "Plano Starter", amountCents: 9700, monthlyQuota: 300_000 },
@@ -19,8 +20,13 @@ const RENEWAL_LEAD_DAYS = 3;
 const PAST_DUE_RETRY_DAYS = 30;
 // Checkout nunca pago vira lixo depois disso e libera o e-mail/slug para nova tentativa.
 const ABANDONED_CHECKOUT_DAYS = 7;
+// Janela em que conferimos na Woovi cobranças ainda não confirmadas (cobre webhook perdido).
+const RECONCILE_WINDOW_DAYS = 10;
 
 type PlanKey = keyof typeof SELF_SERVICE_PLANS;
+
+// O formulário envia "" nos campos opcionais deixados em branco.
+const blankToUndefined = (value: unknown) => (typeof value === "string" && value.trim() === "" ? undefined : value);
 
 export const checkoutSchema = z.object({
   plan: z.enum(["starter", "pro"]),
@@ -28,8 +34,8 @@ export const checkoutSchema = z.object({
   company: z.string().min(2).max(120),
   email: z.string().email().transform((value) => value.toLowerCase()),
   password: z.string().min(12).max(160),
-  phone: z.string().min(8).max(30).optional(),
-  taxID: z.string().min(11).max(18).optional(),
+  phone: z.preprocess(blankToUndefined, z.string().trim().min(8).max(30).optional()),
+  taxID: z.preprocess(blankToUndefined, z.string().max(24).refine(isValidTaxId, "cpf_cnpj_invalido").transform(normalizeTaxId).optional()),
 });
 
 export class BillingBlockedError extends Error {
@@ -63,7 +69,7 @@ export async function createSelfServiceCheckout(input: unknown) {
 
   const plan = SELF_SERVICE_PLANS[parsed.plan as PlanKey];
   const slug = await uniqueTenantSlug(parsed.company);
-  const charge = await createFirstCycleCharge(parsed, plan);
+  const charge = await createFirstCycleCharge(parsed.plan, parsed);
 
   const result = await prisma.$transaction(async (tx) => {
     const tenant = await tx.tenant.create({
@@ -108,6 +114,7 @@ export async function createSelfServiceCheckout(input: unknown) {
   await sendCheckoutCreatedEmail(parsed.email, result.user.id, parsed.name, charge.paymentLinkUrl);
 
   return {
+    userId: result.user.id,
     tenantId: result.tenant.id,
     subscriptionId: result.subscription.id,
     invoiceId: result.invoice.id,
@@ -132,47 +139,57 @@ async function createCheckoutForExistingAccount(userId: string, parsed: z.infer<
     throw new CheckoutConflictError("email_in_use");
   }
 
-  const tenant = membership.tenant;
+  return startSubscription(user, membership.tenant.id, parsed.plan, { name: parsed.name, email: parsed.email, phone: parsed.phone, taxID: parsed.taxID });
+}
+
+// Assinatura a partir do painel: quem já está logado escolhe só o plano.
+export async function createCheckoutForSession(userId: string, tenantId: string, plan: PlanKey) {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  return startSubscription(user, tenantId, plan, { name: user.name ?? user.email, email: user.email });
+}
+
+async function startSubscription(user: { id: string; name: string | null }, tenantId: string, planKey: PlanKey, customer: CheckoutCustomer) {
   const hasPaidAccess = await prisma.subscription.findFirst({
-    where: { tenantId: tenant.id, status: { in: ["ACTIVE", "PAST_DUE"] } },
+    where: { tenantId, status: { in: ["ACTIVE", "PAST_DUE"] } },
   });
   if (hasPaidAccess) {
     throw new CheckoutConflictError("already_subscribed");
   }
 
-  const plan = SELF_SERVICE_PLANS[parsed.plan as PlanKey];
-  const charge = await createFirstCycleCharge(parsed, plan);
+  const plan = SELF_SERVICE_PLANS[planKey];
+  const charge = await createFirstCycleCharge(planKey, customer);
 
   const result = await prisma.$transaction(async (tx) => {
     // Assinaturas PENDING antigas (checkout abandonado) são supersedidas para não duplicar cobrança viva.
     await tx.subscription.updateMany({
-      where: { tenantId: tenant.id, status: { in: ["PENDING", "INCOMPLETE"] } },
+      where: { tenantId, status: { in: ["PENDING", "INCOMPLETE"] } },
       data: { status: "CANCELED" },
     });
     await tx.paymentInvoice.updateMany({
-      where: { tenantId: tenant.id, status: "PENDING" },
+      where: { tenantId, status: "PENDING" },
       data: { status: "CANCELED" },
     });
 
     const subscription = await tx.subscription.create({
       data: {
-        tenantId: tenant.id,
-        plan: parsed.plan,
+        tenantId,
+        plan: planKey,
         status: "PENDING",
         amountCents: plan.amountCents,
         monthlyQuota: plan.monthlyQuota,
       },
     });
 
-    const invoice = await createInvoiceRecord(tx, tenant.id, subscription.id, plan.amountCents, charge);
+    const invoice = await createInvoiceRecord(tx, tenantId, subscription.id, plan.amountCents, charge);
 
     return { subscription, invoice };
   });
 
-  await sendCheckoutCreatedEmail(parsed.email, user.id, parsed.name, charge.paymentLinkUrl);
+  await sendCheckoutCreatedEmail(customer.email, user.id, customer.name, charge.paymentLinkUrl);
 
   return {
-    tenantId: tenant.id,
+    userId: user.id,
+    tenantId,
     subscriptionId: result.subscription.id,
     invoiceId: result.invoice.id,
     correlationID: charge.correlationID,
@@ -183,17 +200,20 @@ async function createCheckoutForExistingAccount(userId: string, parsed: z.infer<
   };
 }
 
-async function createFirstCycleCharge(parsed: z.infer<typeof checkoutSchema>, plan: (typeof SELF_SERVICE_PLANS)[PlanKey]) {
-  const correlationID = `cortex_${parsed.plan}_${randomBytes(12).toString("hex")}`;
+type CheckoutCustomer = { name: string; email: string; phone?: string; taxID?: string };
+
+async function createFirstCycleCharge(planKey: PlanKey, customer: CheckoutCustomer) {
+  const plan = SELF_SERVICE_PLANS[planKey];
+  const correlationID = `cortex_${planKey}_${randomBytes(12).toString("hex")}`;
   return createWooviCharge({
     correlationID,
     value: plan.amountCents,
     comment: `Cortex ${plan.name} - primeiro ciclo mensal`,
     customer: {
-      name: parsed.name,
-      email: parsed.email,
-      phone: parsed.phone,
-      taxID: parsed.taxID,
+      name: customer.name,
+      email: customer.email,
+      phone: customer.phone,
+      taxID: customer.taxID,
     },
     expiresIn: 3 * 24 * 60 * 60,
   });
@@ -250,15 +270,21 @@ export async function handleWooviChargeCompleted(payload: WooviWebhookPayload) {
       include: { subscription: true, tenant: { include: { memberships: { include: { user: true }, take: 1 } } } },
     });
 
-    // Idempotência: reenvio do mesmo evento não recalcula período nem reenvia e-mail.
-    if (invoice.status === "PAID") {
-      return { invoice, subscription: invoice.subscription, user: invoice.tenant.memberships[0]?.user, alreadyProcessed: true };
-    }
-
-    const updatedInvoice = await tx.paymentInvoice.update({
-      where: { id: invoice.id },
+    // Idempotência atômica: webhook repetido e conferência automática podem chegar juntos.
+    // Só quem consegue virar a invoice para PAID recalcula período e envia e-mail.
+    const claimed = await tx.paymentInvoice.updateMany({
+      where: { id: invoice.id, status: { not: "PAID" } },
       data: { status: "PAID", paidAt, rawPayload: payload },
     });
+    if (claimed.count !== 1) {
+      return { invoice, subscription: invoice.subscription, user: invoice.tenant.memberships[0]?.user, alreadyProcessed: true, duplicated: false };
+    }
+    const updatedInvoice = await tx.paymentInvoice.findUniqueOrThrow({ where: { id: invoice.id } });
+
+    // Cliente que pagou dois links (o antigo e o novo) fica com pagamento a devolver.
+    const duplicated = invoice.subscriptionId
+      ? (await tx.subscription.count({ where: { tenantId: invoice.tenantId, status: "ACTIVE", id: { not: invoice.subscriptionId } } })) > 0
+      : false;
 
     // Renovação paga antes do vencimento estende a partir do fim do período atual (sem perder dias).
     const periodBase =
@@ -280,6 +306,15 @@ export async function handleWooviChargeCompleted(payload: WooviWebhookPayload) {
       : null;
 
     if (subscription) {
+      // Outros checkouts não pagos do mesmo cliente perdem o sentido após a ativação.
+      await tx.subscription.updateMany({
+        where: { tenantId: invoice.tenantId, id: { not: subscription.id }, status: { in: ["PENDING", "INCOMPLETE"] } },
+        data: { status: "CANCELED" },
+      });
+      await tx.paymentInvoice.updateMany({
+        where: { tenantId: invoice.tenantId, status: "PENDING", subscriptionId: { not: subscription.id } },
+        data: { status: "CANCELED" },
+      });
       await tx.tenant.update({
         where: { id: invoice.tenantId },
         data: { plan: subscription.plan, monthlyQuota: subscription.monthlyQuota },
@@ -291,20 +326,49 @@ export async function handleWooviChargeCompleted(payload: WooviWebhookPayload) {
       });
     }
 
-    return { invoice: updatedInvoice, subscription, user: invoice.tenant.memberships[0]?.user, alreadyProcessed: false };
+    return { invoice: updatedInvoice, subscription, user: invoice.tenant.memberships[0]?.user, alreadyProcessed: false, duplicated };
   });
+
+  if (result.duplicated) {
+    await notifyAlert("Cortex: cliente com dois pagamentos ativos — conferir devolução", { correlationID });
+  }
 
   if (!result.alreadyProcessed && result.user) {
     await sendTransactionalEmail({
       to: result.user.email,
       userId: result.user.id,
       subject: "Pagamento confirmado — Cortex liberado",
-      text: "Recebemos seu pagamento. Sua assinatura Cortex está ativa e o console já está liberado em https://cortex.nutef.com/#acesso.",
-      html: '<p>Recebemos seu pagamento. Sua assinatura Cortex está ativa.</p><p><a href="https://cortex.nutef.com/#acesso">Entrar no console</a></p>',
+      text: "Recebemos seu pagamento. Sua assinatura Cortex está ativa e o painel já está liberado em https://cortex.nutef.com/painel",
+      html: '<p>Recebemos seu pagamento. Sua assinatura Cortex está ativa.</p><p><a href="https://cortex.nutef.com/painel">Abrir meu painel</a></p>',
     }).catch(() => null);
   }
 
   return result;
+}
+
+// Confere na Woovi as cobranças recentes que ainda não confirmamos. A liberação do cliente
+// não pode depender só do webhook: se ele falhar ou estiver mal cadastrado, o Pix pago
+// ficaria sem acesso. handleWooviChargeCompleted é idempotente, então os dois convivem.
+export async function reconcileRecentInvoices(now = new Date()) {
+  const invoices = await prisma.paymentInvoice.findMany({
+    where: { status: { not: "PAID" }, createdAt: { gte: new Date(now.getTime() - RECONCILE_WINDOW_DAYS * DAY_MS) } },
+    orderBy: { createdAt: "desc" },
+    select: { wooviCorrelationID: true },
+    take: 50,
+  });
+
+  let recovered = 0;
+  for (const invoice of invoices) {
+    const charge = await getWooviCharge(invoice.wooviCorrelationID);
+    if (charge?.status !== "COMPLETED") continue;
+    const result = await handleWooviChargeCompleted({
+      event: "CORTEX:RECONCILED",
+      charge: { correlationID: invoice.wooviCorrelationID, paidAt: charge.paidAt },
+    });
+    if (!result.alreadyProcessed) recovered += 1;
+  }
+
+  return { checked: invoices.length, recovered };
 }
 
 // Gera a cobrança do próximo ciclo (nova invoice PENDING + cobrança Woovi) e avisa o titular.
@@ -594,6 +658,15 @@ export async function assertTenantBillingActive(tenantId: string) {
   // Tenant sem assinatura (beta/trial provisionado fora do checkout) não passa pelo billing.
   if (!subscription) {
     return null;
+  }
+
+  // Checkout aberto e ainda não pago não tira o acesso que a conta já tinha: quem está no
+  // teste (ou no beta) segue pelas regras desse plano até o pagamento entrar.
+  if (!subscription.currentPeriodStart && subscription.status !== "ACTIVE") {
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { plan: true } });
+    if (!(tenant.plan in SELF_SERVICE_PLANS)) {
+      return null;
+    }
   }
 
   const now = new Date();

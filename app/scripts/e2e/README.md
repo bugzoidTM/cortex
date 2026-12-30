@@ -1,0 +1,11 @@
+# Teste de ponta a ponta (local)
+
+Exercita cadastro, pagamento e liberação sem tocar em produção: Postgres local e simuladores da Woovi (4010) e da IA (4011).
+
+1. Suba um Postgres local vazio e exporte `DATABASE_URL`.
+2. `node scripts/e2e/mocks.mjs`
+3. Exporte `WOOVI_APP_ID=teste`, `WOOVI_API_BASE_URL=http://127.0.0.1:4010`, `CORTEX_WOOVI_WEBHOOK_SECRET=segredo-webhook-local`, `OPENAI_COMPATIBLE_API_KEY=x`, `CORTEX_BYOK_ENCRYPTION_SECRET` e `CORTEX_SOCIAL_TOKEN_SECRET` (32+ caracteres), `CORTEX_RECONCILE_INTERVAL_MS=3000`, `CORTEX_WORKER_POLL_INTERVAL_MS=1000`, `CORTEX_IMAGE_WORKER_URL=http://127.0.0.1:4012`, `CORTEX_IMAGE_WORKER_TOKEN=x`.
+4. `npx prisma migrate deploy` e aponte a IA para o simulador (a migração cadastra o endereço real):
+   `UPDATE "LLMProviderConfig" SET "baseUrl"='http://127.0.0.1:4011/v1', model='modelo-gerenciado';`
+5. `npx next build && npx next start -p 3100` e, em outro terminal, `npx tsx src/lib/job-worker.ts`
+6. `node scripts/e2e/fluxo-pagamento.mjs` e `npx tsx scripts/e2e/ciclo-cobranca.ts`

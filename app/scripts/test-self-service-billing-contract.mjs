@@ -14,7 +14,13 @@ const files = {
   forgotRoute: join(root, "src/app/api/auth/forgot-password/route.ts"),
   resetRoute: join(root, "src/app/api/auth/reset-password/route.ts"),
   checkoutUi: join(root, "src/app/components/self-service-checkout.tsx"),
+  recoveryUi: join(root, "src/app/components/password-recovery.tsx"),
+  authCard: join(root, "src/app/components/auth-card.tsx"),
+  plansUi: join(root, "src/app/components/plans.ts"),
+  access: join(root, "src/lib/access.ts"),
   jobsRoute: join(root, "src/app/api/jobs/route.ts"),
+  mediaRoute: join(root, "src/app/api/media/generate/route.ts"),
+  publicationsRoute: join(root, "src/app/api/publications/route.ts"),
   runtime: join(root, "src/app/api/runtime/route.ts"),
   docs: join(root, "docs/woovi-self-service.md"),
   stack: join(root, "../deploy/cortex-stack.yml"),
@@ -79,13 +85,28 @@ const resetRoute = readFileSync(files.resetRoute, "utf8");
 assert.ok(forgotRoute.includes("PasswordResetToken") && forgotRoute.includes("sendTransactionalEmail"), "forgot-password deve criar token e enviar email");
 assert.ok(resetRoute.includes("hashPassword") && resetRoute.includes("tokenHash"), "reset-password deve validar token e atualizar senha");
 
-const jobsRoute = readFileSync(files.jobsRoute, "utf8");
-assert.ok(jobsRoute.includes("assertTenantBillingActive"), "jobs devem bloquear tenant inadimplente antes de criar job");
-assert.ok(jobsRoute.includes("billing_blocked"), "jobs devem retornar erro billing_blocked");
+// Todo recurso que custa ou publica passa pela mesma porta de acesso.
+const access = readFileSync(files.access, "utf8");
+assert.ok(access.includes("assertTenantBillingActive") && access.includes("assertTrialAllowance"), "access deve checar assinatura e teste");
+assert.ok(access.includes("billing_blocked"), "access deve retornar erro billing_blocked");
+for (const name of ["jobsRoute", "mediaRoute", "publicationsRoute"]) {
+  const route = readFileSync(files[name], "utf8");
+  assert.ok(route.includes("await assertTenantAccess("), `${name} deve bloquear conta sem acesso`);
+  assert.ok(route.includes("accessErrorResponse(error)"), `${name} deve traduzir o bloqueio em resposta`);
+}
 
 const ui = readFileSync(files.checkoutUi, "utf8");
-for (const text of ["/api/checkout", "Criar conta e pagar com Pix", "paymentLinkUrl", "Plano Starter", "Plano Pro", "Esqueci minha senha"])
+for (const text of ["/api/checkout", "/api/billing", "Gerar Pix", "paymentLinkUrl", "brCode", "qrCodeImage", "/termos", "/privacidade"])
   assert.ok(ui.includes(text), `UI checkout precisa conter ${text}`);
+assert.ok(readFileSync(files.authCard, "utf8").includes("Esqueci minha senha"), "login deve oferecer recuperação de senha");
+const recovery = readFileSync(files.recoveryUi, "utf8");
+assert.ok(recovery.includes("/api/auth/forgot-password") && recovery.includes("/api/auth/reset-password"), "recuperação deve pedir link e redefinir");
+
+// O preço mostrado ao cliente tem que ser o preço cobrado.
+const plansUi = readFileSync(files.plansUi, "utf8");
+for (const [id, cents] of [...billing.matchAll(/^ {2}(\w+): \{ name: "[^"]+", amountCents: (\d+)/gm)].map((m) => [m[1], Number(m[2])])) {
+  assert.ok(plansUi.includes(`id: "${id}"`) && plansUi.includes(`price: "R$ ${cents / 100}"`), `preço exibido do plano ${id} diverge do cobrado`);
+}
 
 const runtime = readFileSync(files.runtime, "utf8");
 assert.ok(runtime.includes("woovi") && runtime.includes("email"), "runtime deve expor status sanitizado de Woovi e email");

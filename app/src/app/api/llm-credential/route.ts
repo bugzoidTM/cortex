@@ -14,7 +14,8 @@ function handleCredentialError(error: unknown) {
     return Response.json({ ok: false, error: "rate_limited", retryAfterSeconds: error.retryAfterSeconds }, { status: 429 });
   }
   if (error instanceof ZodError) {
-    return Response.json({ ok: false, error: "invalid_input", issues: error.flatten() }, { status: 400 });
+    const badUrl = error.issues.some((issue) => issue.path[0] === "baseUrl");
+    return Response.json({ ok: false, error: badUrl ? "base_url_not_allowed" : "invalid_input", issues: error.flatten() }, { status: 400 });
   }
   if (error instanceof Error && error.message === "CORTEX_BYOK_ENCRYPTION_SECRET_missing_or_too_short") {
     return Response.json({ ok: false, error: "byok_encryption_not_configured" }, { status: 503 });

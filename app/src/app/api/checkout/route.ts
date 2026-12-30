@@ -1,5 +1,8 @@
+import { createSession, setSessionCookie } from "@/lib/auth";
 import { CheckoutConflictError, createSelfServiceCheckout } from "@/lib/billing";
+import { checkoutErrorResponse } from "@/lib/checkout-errors";
 import { checkRateLimit, getClientIp, ipRateLimitKey, RateLimitExceededError } from "@/lib/rate-limit";
+import { cookies } from "next/headers";
 import { ZodError } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +20,14 @@ export async function POST(request: Request) {
     });
 
     const body = await request.json().catch(() => null);
-    const checkout = await createSelfServiceCheckout(body);
+    const { userId, ...checkout } = await createSelfServiceCheckout(body);
+
+    // A senha acabou de ser criada ou conferida: o cliente já sai do checkout logado,
+    // acompanha o pagamento e entra no painel assim que o Pix cair.
+    const session = await createSession(userId);
+    const cookie = setSessionCookie(session.token, session.expiresAt);
+    (await cookies()).set(cookie.name, cookie.value, cookie.options);
+
     return Response.json(
       {
         ok: true,
@@ -31,15 +41,15 @@ export async function POST(request: Request) {
       return Response.json({ ok: false, error: "rate_limited", retryAfterSeconds: error.retryAfterSeconds }, { status: 429 });
     }
     if (error instanceof ZodError) {
-      return Response.json({ ok: false, error: "invalid_input", issues: error.flatten() }, { status: 400 });
+      const invalidTaxId = error.issues.some((issue) => issue.path[0] === "taxID");
+      return Response.json({ ok: false, error: invalidTaxId ? "invalid_tax_id" : "invalid_input", issues: error.flatten() }, { status: 400 });
     }
     if (error instanceof CheckoutConflictError) {
       const errorCode = error.reason === "already_subscribed" ? "tenant_already_subscribed" : "email_or_company_already_exists";
       return Response.json({ ok: false, error: errorCode }, { status: 409 });
     }
-    if (error instanceof Error && error.message === "woovi_app_id_missing") {
-      return Response.json({ ok: false, error: "woovi_not_configured" }, { status: 503 });
-    }
+    const failed = await checkoutErrorResponse(error);
+    if (failed) return failed;
     if (error instanceof Error && error.message.includes("Unique constraint")) {
       return Response.json({ ok: false, error: "email_or_company_already_exists" }, { status: 409 });
     }

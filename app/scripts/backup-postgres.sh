@@ -4,6 +4,8 @@ set -eu
 BACKUP_DIR="${CORTEX_BACKUP_DIR:-/backups}"
 RETENTION_DAYS="${CORTEX_BACKUP_RETENTION_DAYS:-7}"
 INTERVAL_SECONDS="${CORTEX_BACKUP_INTERVAL_SECONDS:-86400}"
+RETRY_SECONDS="${CORTEX_BACKUP_RETRY_SECONDS:-300}"
+FAILURES=0
 mkdir -p "$BACKUP_DIR"
 
 # Alerta best-effort via webhook e/ou e-mail (usa node+nodemailer, presentes na imagem).
@@ -24,6 +26,7 @@ while true; do
   echo "{\"event\":\"backup_started\",\"file\":\"$OUT\"}"
   if pg_dump -Fc -h cortex_db -U cortex -d cortex -f "$OUT"; then
     echo "{\"event\":\"backup_completed\",\"file\":\"$OUT\"}"
+    FAILURES=0
     find "$BACKUP_DIR" -name 'cortex-*.dump' -type f -mtime +"$RETENTION_DAYS" -delete
     find "$BACKUP_DIR" -name 'cortex-*.sql.gz' -type f -mtime +"$RETENTION_DAYS" -delete
 
@@ -39,7 +42,14 @@ while true; do
   else
     rm -f "$OUT"
     echo "{\"event\":\"backup_failed\"}" >&2
-    notify "Backup do banco FALHOU em $TS"
+    # Falha costuma ser banco reiniciando junto: tenta de novo em minutos, não no dia seguinte.
+    # Avisa só na 3ª falha seguida e depois a cada 24h de falhas contínuas.
+    FAILURES=$((FAILURES + 1))
+    if [ "$FAILURES" -eq 3 ] || [ $((FAILURES % 288)) -eq 0 ]; then
+      notify "Backup do banco FALHOU em $TS ($FAILURES tentativas seguidas)"
+    fi
+    sleep "$RETRY_SECONDS"
+    continue
   fi
   sleep "$INTERVAL_SECONDS"
 done

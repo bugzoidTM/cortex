@@ -2,7 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { notifyAlert } from "./alerts";
 import { prisma } from "./prisma";
 import { processNextContentPackageJob, reclaimStaleJobs } from "./cortex-mvp";
-import { runBillingRenewalCycle } from "./billing";
+import { reconcileRecentInvoices, runBillingRenewalCycle } from "./billing";
+import { runLlmProbeCycle } from "./llm-probe";
 import { processNextPublication, reclaimStalePublications, runSocialExpiryNoticeCycle } from "./social";
 import { pruneOldMediaAssets } from "./media";
 import { runCeoReportCycle } from "./ceo-report";
@@ -11,6 +12,8 @@ const DEFAULT_POLL_INTERVAL_MS = 5_000;
 const ALERT_THROTTLE_MS = 5 * 60 * 1000;
 const DEFAULT_BILLING_CYCLE_INTERVAL_MS = 60 * 60 * 1000;
 const RECLAIM_INTERVAL_MS = 60 * 1000;
+const RECONCILE_INTERVAL_MS = 2 * 60 * 1000;
+const LLM_PROBE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const SOCIAL_EXPIRY_INTERVAL_MS = 60 * 60 * 1000;
 // Retenção LGPD: e-mails transacionais e sessões/eventos expirados não ficam para sempre.
@@ -20,6 +23,8 @@ const HEARTBEAT_FILE = process.env.CORTEX_WORKER_HEARTBEAT_FILE ?? "/tmp/cortex-
 let lastWorkerErrorAlertAt = 0;
 let lastBillingCycleAt = 0;
 let lastReclaimAt = 0;
+let lastReconcileAt = 0;
+let lastLlmProbeAt = 0;
 let lastRetentionAt = 0;
 let lastSocialExpiryAt = 0;
 let lastCeoReportCheckAt = 0;
@@ -41,6 +46,37 @@ async function maybeRunBillingCycle() {
     const message = error instanceof Error ? error.message : "unknown";
     console.error(JSON.stringify({ event: "billing_cycle_error", error: message }));
   }
+}
+
+// Pix pago sem webhook: confere na Woovi e libera o cliente mesmo assim.
+async function maybeReconcileInvoices() {
+  const intervalMs = Number(process.env.CORTEX_RECONCILE_INTERVAL_MS ?? RECONCILE_INTERVAL_MS.toString());
+  const now = Date.now();
+  if (now - lastReconcileAt < intervalMs) {
+    return;
+  }
+  lastReconcileAt = now;
+  try {
+    const result = await reconcileRecentInvoices();
+    if (result.recovered) {
+      console.log(JSON.stringify({ event: "invoices_reconciled", ...result }));
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown";
+    console.error(JSON.stringify({ event: "invoice_reconcile_error", error: message }));
+  }
+}
+
+// Roda em segundo plano: a IA pode demorar e não deve segurar a fila de clientes.
+function maybeProbeLlm() {
+  const now = Date.now();
+  if (now - lastLlmProbeAt < LLM_PROBE_INTERVAL_MS) {
+    return;
+  }
+  lastLlmProbeAt = now;
+  void runLlmProbeCycle()
+    .then((result) => console.log(JSON.stringify({ event: "llm_probe", ...result })))
+    .catch((error) => console.error(JSON.stringify({ event: "llm_probe_error", error: error instanceof Error ? error.message : "unknown" })));
 }
 
 async function maybeReclaimStaleJobs() {
@@ -143,6 +179,9 @@ export async function runWorkerLoop() {
 
   while (true) {
     const startedAt = Date.now();
+    // Antes do ciclo de cobrança: pagamento confirmado aqui não pode ser tratado como abandono.
+    await maybeReconcileInvoices();
+    maybeProbeLlm();
     await maybeRunBillingCycle();
     await maybeReclaimStaleJobs();
     await maybeRunRetentionCycle();

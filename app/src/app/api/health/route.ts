@@ -31,13 +31,15 @@ export async function GET() {
       },
     });
   } catch (error) {
+    // A resposta é pública: o detalhe (host, driver) fica só no log.
+    console.error(JSON.stringify({ event: "health_database_error", error: error instanceof Error ? error.message : "unknown" }));
     return Response.json(
       {
         ok: false,
         app: "cortex",
         database: "error",
         latencyMs: Date.now() - startedAt,
-        error: error instanceof Error ? error.message : "unknown error",
+        error: "database_unavailable",
       },
       { status: 503 },
     );

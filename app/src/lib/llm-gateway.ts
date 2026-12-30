@@ -1,4 +1,5 @@
 import { getActiveLlmProviderConfig } from "./llm-provider-config";
+import { postJsonToPublicUrl } from "./public-http";
 import { readSecretEnv } from "./runtime-config";
 import { getActiveTenantLlmCredential } from "./tenant-llm-credential";
 import type { CreateJobInput } from "./cortex-mvp";
@@ -46,6 +47,23 @@ type OpenAICompatibleResponse = {
 
 const DEFAULT_MODEL = "deterministic-template-v1";
 
+// Chave do cliente → endereço informado por ele, sempre pelo cliente HTTP protegido.
+// Chave gerenciada → endereço definido pelo operador no /admin, fetch comum.
+async function postChatCompletion(baseUrl: string, apiKey: string, body: unknown, signal: AbortSignal, untrustedUrl: boolean) {
+  const url = `${baseUrl.replace(/\/$/, "")}/chat/completions`;
+  const headers = { authorization: `Bearer ${apiKey}` };
+  if (untrustedUrl) return postJsonToPublicUrl(url, headers, body, signal);
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  return { status: response.status, text: await response.text() };
+}
+
+const isOkStatus = (status: number) => status >= 200 && status < 300;
+
 export async function generateContentPackageArtifact(
   input: CreateJobInput,
   brand?: BrandContext | null,
@@ -91,26 +109,24 @@ export async function generateContentPackageArtifact(
   const timeout = setTimeout(() => controller.abort(), getTimeoutMs(runtime.timeoutMs));
 
   try {
-    const response = await fetch(`${runtime.baseUrl.replace(/\/$/, "")}/chat/completions`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
+    const response = await postChatCompletion(
+      runtime.baseUrl,
+      apiKey,
+      {
         model: runtime.model,
         temperature: 0.7,
         max_tokens: getMaxOutputTokens(runtime.maxOutputTokens),
         messages,
-      }),
-      signal: controller.signal,
-    });
+      },
+      controller.signal,
+      runtime.byokTrial,
+    );
 
-    if (!response.ok) {
+    if (!isOkStatus(response.status)) {
       throw new LlmGenerationError(`openai_compatible_http_${response.status}`);
     }
 
-    const payload = (await response.json()) as OpenAICompatibleResponse;
+    const payload = JSON.parse(response.text) as OpenAICompatibleResponse;
     const content = payload.choices?.[0]?.message?.content?.trim();
 
     if (!content) {
@@ -157,10 +173,10 @@ export async function generateShortText(tenantId: string, systemPrompt: string, 
     const model = credential?.trialActive ? credential.model : config?.model;
     if (!apiKey || !baseUrl || !model) return null;
 
-    const response = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({
+    const response = await postChatCompletion(
+      baseUrl,
+      apiKey,
+      {
         model,
         temperature: 0.7,
         max_tokens: maxTokens,
@@ -168,11 +184,12 @@ export async function generateShortText(tenantId: string, systemPrompt: string, 
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },
         ],
-      }),
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) return null;
-    const payload = (await response.json()) as OpenAICompatibleResponse;
+      },
+      AbortSignal.timeout(30_000),
+      Boolean(credential?.trialActive),
+    );
+    if (!isOkStatus(response.status)) return null;
+    const payload = JSON.parse(response.text) as OpenAICompatibleResponse;
     return payload.choices?.[0]?.message?.content?.trim() || null;
   } catch {
     return null;

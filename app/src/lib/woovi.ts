@@ -32,7 +32,22 @@ type WooviChargeResponse = {
   identifier?: string;
   expiresDate?: string;
   errors?: Array<{ message?: string }>;
+  error?: string;
 };
+
+// Recusa ou queda da Woovi. status 4xx = dado do cliente recusado; o resto é indisponibilidade.
+export class WooviChargeError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+    this.name = "WooviChargeError";
+  }
+}
+
+const WOOVI_TIMEOUT_MS = 15_000;
+
+function wooviBaseUrl() {
+  return (process.env.WOOVI_API_BASE_URL ?? DEFAULT_WOOVI_API_BASE_URL).replace(/\/$/, "");
+}
 
 export function getWooviRuntimeStatus() {
   const appID = readSecretEnv("WOOVI_APP_ID");
@@ -52,8 +67,7 @@ export async function createWooviCharge(input: WooviChargeInput) {
     throw new Error("woovi_app_id_missing");
   }
 
-  const baseUrl = (process.env.WOOVI_API_BASE_URL ?? DEFAULT_WOOVI_API_BASE_URL).replace(/\/$/, "");
-  const response = await fetch(`${baseUrl}/api/v1/charge`, {
+  const response = await fetch(`${wooviBaseUrl()}/api/v1/charge`, {
     method: "POST",
     headers: {
       Authorization: appID,
@@ -67,12 +81,15 @@ export async function createWooviCharge(input: WooviChargeInput) {
       customer: input.customer,
       expiresIn: input.expiresIn ?? 86400,
     }),
+    signal: AbortSignal.timeout(WOOVI_TIMEOUT_MS),
+  }).catch(() => {
+    throw new WooviChargeError(504, "woovi_unreachable");
   });
 
   const payload = (await response.json().catch(() => null)) as WooviChargeResponse | null;
   if (!response.ok || !payload) {
-    const message = payload?.errors?.[0]?.message ?? `woovi_http_${response.status}`;
-    throw new Error(message);
+    const message = payload?.errors?.[0]?.message ?? payload?.error ?? `woovi_http_${response.status}`;
+    throw new WooviChargeError(response.ok ? 502 : response.status, message);
   }
 
   const charge = payload.charge ?? payload;
@@ -85,6 +102,22 @@ export async function createWooviCharge(input: WooviChargeInput) {
     qrCodeImage: charge.qrCodeImage ?? payload.qrCodeImage ?? null,
     expiresAt: charge.expiresDate ? new Date(charge.expiresDate) : new Date(Date.now() + (input.expiresIn ?? 86400) * 1000),
   };
+}
+
+// Consulta uma cobrança pelo nosso correlationID. Devolve null se a Woovi não a conhece.
+export async function getWooviCharge(correlationID: string) {
+  const appID = readSecretEnv("WOOVI_APP_ID");
+  if (!appID) return null;
+
+  const response = await fetch(`${wooviBaseUrl()}/api/v1/charge/${encodeURIComponent(correlationID)}`, {
+    headers: { Authorization: appID, Accept: "application/json" },
+    signal: AbortSignal.timeout(WOOVI_TIMEOUT_MS),
+  });
+  if (response.status === 400 || response.status === 404) return null;
+  if (!response.ok) throw new WooviChargeError(response.status, `woovi_http_${response.status}`);
+
+  const payload = (await response.json().catch(() => null)) as { charge?: { status?: string; correlationID?: string; paidAt?: string } } | null;
+  return payload?.charge ?? null;
 }
 
 export function getWooviWebhookSecret() {

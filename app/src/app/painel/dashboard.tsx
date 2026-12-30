@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PLANS, PlanId } from "../components/plans";
 import {
   API_ERROR_MESSAGES,
   extractLinkedInSection,
@@ -232,6 +233,31 @@ export function Dashboard() {
     return () => window.clearTimeout(t);
   }, [ready, publications, loadPublications]);
 
+  // Pix em aberto: confere a cada 10s e avisa na hora em que o pagamento liberar a conta.
+  const awaitingPayment = billing?.subscription?.status === "PENDING" && Boolean(billing.subscription.pendingInvoice);
+  useEffect(() => {
+    if (!ready || !awaitingPayment) return;
+    const t = window.setInterval(async () => {
+      const r = await fetch("/api/billing", { cache: "no-store" }).catch(() => null);
+      const d = r?.ok ? await r.json().catch(() => null) : null;
+      if (d?.subscription?.status !== "ACTIVE") return;
+      setActionLink(null);
+      setStatus("Pagamento confirmado. Seu plano está ativo.");
+      await Promise.all([loadBilling(), loadCredential(), loadJobs()]);
+    }, 10_000);
+    return () => window.clearInterval(t);
+  }, [ready, awaitingPayment, loadBilling, loadCredential, loadJobs]);
+
+  // Volta do checkout da página inicial (?assinatura=ativa).
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("assinatura") !== "ativa") return;
+    url.searchParams.delete("assinatura");
+    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    const t = window.setTimeout(() => setStatus("Pagamento confirmado. Seu plano está ativo."), 0);
+    return () => window.clearTimeout(t);
+  }, []);
+
   const latestJob = payload?.jobs[0];
   const latestArtifact = latestJob?.artifacts?.[0];
   const quota = payload?.quotaStatus;
@@ -253,7 +279,7 @@ export function Dashboard() {
       if (!r.ok) {
         const p = await r.json().catch(() => null);
         if (p?.paymentLinkUrl) setActionLink({ href: p.paymentLinkUrl, label: "Pagar com Pix para regularizar" });
-        if (p?.error === "trial_requires_byok") setSection("conta");
+        if (["trial_requires_byok", "trial_expired", "billing_blocked"].includes(p?.error)) setSection("conta");
         throw new Error(friendlyApiError(p, r.status, "Não foi possível gerar"));
       }
       await loadJobs(true);
@@ -329,6 +355,23 @@ export function Dashboard() {
       }
     } catch (e) {
       setStatus(e instanceof Error ? e.message : "Erro na ação.");
+    } finally {
+      setBusyBilling(false);
+    }
+  }
+
+  async function subscribe(plan: PlanId) {
+    setBusyBilling(true);
+    setStatus("Gerando o Pix...");
+    try {
+      const r = await fetch("/api/billing", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "subscribe", plan }) });
+      const d = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(friendlyApiError(d, r.status, "Não foi possível gerar o Pix"));
+      await loadBilling();
+      if (d?.paymentLinkUrl) setActionLink({ href: d.paymentLinkUrl, label: "Pagar com Pix" });
+      setStatus("Pix gerado. O plano é liberado assim que o pagamento cair.");
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "Erro ao gerar o Pix.");
     } finally {
       setBusyBilling(false);
     }
@@ -524,7 +567,7 @@ export function Dashboard() {
           {quota && (
             <div className="mb-3">
               <div className="flex items-center justify-between text-xs text-[#8FA3B8]">
-                <span>Plano {quota.plan}</span>
+                <span>{planLabel(quota.plan)}</span>
                 <span>{quota.usagePercent}% usado</span>
               </div>
               <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#071120]">
@@ -621,6 +664,7 @@ export function Dashboard() {
               subscriptionBlocked={Boolean(subscriptionBlocked)}
               busyBilling={busyBilling}
               billingAction={billingAction}
+              subscribe={subscribe}
               quota={quota}
               metrics={payload?.metrics}
               credential={credential}
@@ -1097,6 +1141,7 @@ function ContaSection(props: {
   subscriptionBlocked: boolean;
   busyBilling: boolean;
   billingAction: (a: "cancel" | "resume" | "regenerate_invoice") => void;
+  subscribe: (plan: PlanId) => void;
   quota?: JobsPayload["quotaStatus"];
   metrics?: JobsPayload["metrics"];
   credential: LlmCredentialStatus | null;
@@ -1120,7 +1165,7 @@ function ContaSection(props: {
         {quota && (
           <div className="mt-4 rounded-xl border border-white/8 bg-[#0A1728] p-4">
             <div className="flex items-center justify-between text-sm">
-              <span className="font-bold">Plano {quota.plan}</span>
+              <span className="font-bold">{planLabel(quota.plan)}</span>
               <span className="text-[#8FA3B8]">{quota.usagePercent}% do limite usado este mês</span>
             </div>
             <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#071120]">
@@ -1141,14 +1186,19 @@ function ContaSection(props: {
         {props.billing?.trial ? (
           <div className="mt-2 space-y-2 text-sm text-[#D6D3C4]">
             <p>
-              Teste gratuito ativo até <b className="text-[#F5A623]">{new Date(props.billing.trial.trialEndsAt).toLocaleDateString("pt-BR")}</b>.
+              Teste gratuito até <b className="text-[#F5A623]">{new Date(props.billing.trial.trialEndsAt).toLocaleDateString("pt-BR")}</b>. Assine para usar a IA incluída, sem chave de API, e continuar depois do teste.
             </p>
-            <p>Para usar o modelo gerenciado pela Nutef e seguir depois do teste, assine pelo checkout Pix na página inicial (mesmo e-mail e senha).</p>
+            {subscription?.pendingInvoice?.paymentLinkUrl && (
+              <a className="inline-block rounded-full bg-[#F5A623] px-5 py-2 font-black text-[#071120]" href={subscription.pendingInvoice.paymentLinkUrl} target="_blank" rel="noreferrer">
+                Pagar o Pix em aberto
+              </a>
+            )}
+            <PlanButtons busy={props.busyBilling} subscribe={props.subscribe} />
           </div>
         ) : subscription ? (
           <div className="mt-2 space-y-3 text-sm text-[#D6D3C4]">
             <p>
-              Plano <b className="text-[#ECEFF4]">{subscription.plan}</b> · <b className="text-[#F5A623]">{SUBSCRIPTION_STATUS_LABELS[subscription.status] ?? subscription.status}</b>
+              Plano <b className="text-[#ECEFF4]">{PLANS.find((p) => p.id === subscription.plan)?.name ?? subscription.plan}</b> · <b className="text-[#F5A623]">{SUBSCRIPTION_STATUS_LABELS[subscription.status] ?? subscription.status}</b>
               {subscription.currentPeriodEnd && <> · {subscription.status === "ACTIVE" ? "pago até" : "venceu em"} {new Date(subscription.currentPeriodEnd).toLocaleDateString("pt-BR")}</>}
             </p>
             {subscription.cancelAtPeriodEnd && subscription.status === "ACTIVE" && (
@@ -1176,6 +1226,7 @@ function ContaSection(props: {
                 </button>
               )}
             </div>
+            {subscription.status === "CANCELED" && <PlanButtons busy={props.busyBilling} subscribe={props.subscribe} />}
             <p className="text-xs text-[#8FA3B8]">Arrependimento em até 7 dias da primeira compra (art. 49 do CDC): escreva para contato@nutef.com.</p>
           </div>
         ) : (
@@ -1183,9 +1234,9 @@ function ContaSection(props: {
         )}
       </Card>
 
-      <Card>
+      {props.billing?.trial && <Card>
         <CardEyebrow tone="amber">Sua chave de API (teste)</CardEyebrow>
-        <p className="mt-1 text-sm text-[#8FA3B8]">No teste de 14 dias você usa a sua própria chave OpenAI-compatible. Ela fica criptografada, não reaparece na tela e expira sozinha.</p>
+        <p className="mt-1 text-sm text-[#8FA3B8]">No teste de 14 dias você usa a sua própria chave, da OpenAI ou de um provedor compatível. Ela fica criptografada, não reaparece na tela e expira sozinha.</p>
         {credential?.configured && (
           <p className="mt-3 rounded-xl bg-[#0A1728] p-3 text-sm text-[#D6D3C4]">
             {credential.trialActive ? "Ativa" : "Expirada"} · modelo {credential.model} · {credential.apiKeyPreview} · expira em {credential.trialEndsAt ? new Date(credential.trialEndsAt).toLocaleDateString("pt-BR") : "--"}
@@ -1204,7 +1255,7 @@ function ContaSection(props: {
             )}
           </div>
         </form>
-      </Card>
+      </Card>}
 
       <Card className="border-red-500/25">
         <CardEyebrow tone="red">Excluir conta</CardEyebrow>
@@ -1227,6 +1278,24 @@ function ContaSection(props: {
           </form>
         )}
       </Card>
+    </div>
+  );
+}
+
+function planLabel(plan: string) {
+  if (plan === "trial") return "Teste gratuito";
+  return `Plano ${PLANS.find((item) => item.id === plan)?.name ?? plan}`;
+}
+
+function PlanButtons({ busy, subscribe }: { busy: boolean; subscribe: (plan: PlanId) => void }) {
+  return (
+    <div className="grid gap-2 sm:grid-cols-2">
+      {PLANS.map((plan) => (
+        <button key={plan.id} type="button" disabled={busy} onClick={() => subscribe(plan.id)} className="rounded-xl border border-[#F5A623]/40 p-3 text-left transition hover:bg-[#F5A623]/10 disabled:opacity-60">
+          <b className="text-[#F5A623]">Assinar {plan.name}, {plan.price} por mês</b>
+          <span className="mt-1 block text-xs text-[#D6D3C4]">{plan.volume}</span>
+        </button>
+      ))}
     </div>
   );
 }

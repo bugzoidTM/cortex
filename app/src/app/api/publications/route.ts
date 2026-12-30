@@ -1,3 +1,4 @@
+import { accessErrorResponse, assertTenantAccess } from "@/lib/access";
 import { AuthRequiredError, requireCurrentSession } from "@/lib/auth";
 import { ALLOWED_IMAGE_TYPES, MAX_IMAGE_BYTES, LinkedInApiError } from "@/lib/linkedin";
 import { IG_ALLOWED_IMAGE_TYPES, IG_MAX_IMAGE_BYTES, InstagramApiError } from "@/lib/instagram";
@@ -15,6 +16,8 @@ function handle(error: unknown) {
   if (error instanceof RateLimitExceededError) {
     return Response.json({ ok: false, error: "rate_limited", retryAfterSeconds: error.retryAfterSeconds }, { status: 429 });
   }
+  const blocked = accessErrorResponse(error);
+  if (blocked) return blocked;
   if (error instanceof ZodError) {
     return Response.json({ ok: false, error: "invalid_input", issues: error.flatten() }, { status: 400 });
   }
@@ -48,6 +51,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const session = await requireCurrentSession();
+    await assertTenantAccess(session.tenantId, { needsAi: false });
     await checkRateLimit({ key: `publication:${session.tenantId}:${session.userId}`, action: "publication", limit: 30, windowSeconds: 24 * 60 * 60 });
 
     const form = await request.formData();

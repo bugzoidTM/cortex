@@ -13,9 +13,13 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   trial_requires_byok: "No teste de 14 dias, cadastre sua chave de API (em Conta) antes de gerar conteúdo.",
   trial_expired: "Seu teste de 14 dias terminou. Assine um plano para continuar usando o Cortex.",
   email_already_registered: "Este e-mail já tem conta. Entre ou use \"Esqueci minha senha\".",
-  email_or_company_already_exists: "Este e-mail já tem conta. Para retomar uma compra, use a mesma senha da conta.",
+  email_or_company_already_exists: "Este e-mail já tem conta. Para assinar com ele, use a senha dessa conta ou redefina em \"Esqueci minha senha\".",
   tenant_already_subscribed: "Esta conta já tem assinatura ativa. Escreva para contato@nutef.com para mudar de plano.",
   no_active_subscription: "Não há assinatura ativa nesta conta.",
+  invalid_tax_id: "Este CPF ou CNPJ não é válido. Confira os números ou deixe o campo em branco.",
+  payment_data_rejected: "Os dados não foram aceitos para gerar o Pix. Confira nome, e-mail, telefone e CPF/CNPJ.",
+  payment_unavailable: "Não conseguimos gerar o Pix agora e nada foi cobrado. Tente de novo em alguns minutos.",
+  base_url_not_allowed: "Use o endereço público do seu provedor de IA, começando com https:// (ex.: https://api.openai.com/v1).",
   woovi_not_configured: "Pagamentos indisponíveis no momento. Tente novamente em instantes.",
   not_connected: "Conecte a rede social antes de publicar.",
   connection_expired: "Sua conexão expirou — reconecte para publicar.",
@@ -89,6 +93,7 @@ export function friendlyApiError(payload: { error?: string } | null, httpStatus:
 export function friendlyGenerationError(error?: string | null) {
   if (!error) return "erro não informado";
   if (error.includes("http_401") || error.includes("http_403")) return "a chave de API foi recusada pelo provedor — confira a chave cadastrada";
+  if (error.includes("exception")) return "não foi possível falar com o provedor de IA — confira o endereço da API";
   if (error.includes("timeout")) return "a IA demorou demais para responder";
   if (error.includes("empty_openai_compatible")) return "a IA devolveu uma resposta vazia";
   if (error.startsWith("openai_compatible_http_")) return `a IA respondeu com erro (${error.replace("openai_compatible_http_", "HTTP ")})`;

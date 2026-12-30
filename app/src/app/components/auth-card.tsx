@@ -1,7 +1,9 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
 import { friendlyApiError } from "./console-copy";
+import { PasswordRecovery } from "./password-recovery";
 
 const initialRegister = { name: "", company: "", email: "", password: "" };
 
@@ -12,6 +14,21 @@ export function AuthCard() {
   const [register, setRegister] = useState(initialRegister);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [recovering, setRecovering] = useState(false);
+  const [resetToken, setResetToken] = useState<string | null>(null);
+
+  // Link do e-mail de redefinição: abre direto o formulário de nova senha e tira o token da URL.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const token = url.searchParams.get("resetToken");
+    if (!token) return;
+    url.searchParams.delete("resetToken");
+    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    // Leitura única do query param após o mount, evitando mismatch de hidratação SSR/cliente.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setResetToken(token);
+    setRecovering(true);
+  }, []);
 
   // Se já houver sessão ativa, oferece ir direto ao painel.
   const [alreadyIn, setAlreadyIn] = useState(false);
@@ -72,23 +89,39 @@ export function AuthCard() {
         </button>
       </div>
 
-      {tab === "login" ? (
+      {tab === "login" && recovering ? (
+        <>
+          <PasswordRecovery
+            resetToken={resetToken}
+            onDone={(done) => {
+              setResetToken(null);
+              setRecovering(false);
+              setMessage(done);
+            }}
+          />
+          <button type="button" onClick={() => { setRecovering(false); setResetToken(null); }} className="mt-4 text-sm font-semibold text-[#D6D3C4] underline">Voltar para o login</button>
+        </>
+      ) : tab === "login" ? (
         <form className="mt-5 space-y-3" onSubmit={(e) => submit(e, "login")}>
           <Field label="E-mail" type="email" value={login.email} onChange={(v) => setLogin({ ...login, email: v })} />
           <Field label="Senha" type="password" value={login.password} onChange={(v) => setLogin({ ...login, password: v })} minLength={8} />
           <button type="submit" disabled={busy} className="w-full rounded-full bg-[#F5A623] px-6 py-3 font-black text-[#071120] transition hover:scale-[1.01] disabled:opacity-60">
             {busy ? "Entrando..." : "Entrar"}
           </button>
+          <button type="button" onClick={() => { setRecovering(true); setMessage(null); }} className="text-sm font-semibold text-[#F5A623] underline">Esqueci minha senha</button>
         </form>
       ) : (
         <form className="mt-5 space-y-3" onSubmit={(e) => submit(e, "register")}>
           <p className="text-sm leading-6 text-[#D6D3C4]">
-            Teste sem pagar nada por 14 dias, usando a sua própria chave de API. Sem cartão, sem Pix.
+            Grátis por 14 dias, sem cartão. No teste você usa a sua própria chave de API (OpenAI ou compatível). Não tem uma chave? Assine um plano: a IA já vem incluída.
           </p>
           <Field label="Seu nome" value={register.name} onChange={(v) => setRegister({ ...register, name: v })} minLength={2} />
           <Field label="Empresa ou marca" value={register.company} onChange={(v) => setRegister({ ...register, company: v })} minLength={2} />
           <Field label="E-mail" type="email" value={register.email} onChange={(v) => setRegister({ ...register, email: v })} />
           <Field label="Senha (mínimo 12 caracteres)" type="password" value={register.password} onChange={(v) => setRegister({ ...register, password: v })} minLength={12} />
+          <p className="text-xs leading-5 text-[#8FA3B8]">
+            Ao criar a conta, você concorda com os <Link className="underline" href="/termos">Termos de Uso</Link> e a <Link className="underline" href="/privacidade">Política de Privacidade</Link>.
+          </p>
           <button type="submit" disabled={busy} className="w-full rounded-full bg-[#F5A623] px-6 py-3 font-black text-[#071120] transition hover:scale-[1.01] disabled:opacity-60">
             {busy ? "Criando..." : "Começar meu teste"}
           </button>

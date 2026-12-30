@@ -1,5 +1,6 @@
 import { prisma } from "./prisma";
 import { sendTransactionalEmail } from "./email";
+import { getLastLlmProbe } from "./llm-probe";
 
 // Agente CEO: relatório diário por e-mail com a visão de dono do Cortex — contas,
 // geração, publicações, conexões e falhas das últimas 24h, com recomendações simples
@@ -62,7 +63,9 @@ export async function runCeoReportCycle(now = new Date()) {
   const jobsFailed = jobs24h.find((j) => j.status === "FAILED")?._count._all ?? 0;
   const pubsFailed = pubs24h.filter((p) => p.status === "FAILED").reduce((a, p) => a + p._count._all, 0);
 
+  const ia = getLastLlmProbe();
   const recomendacoes: string[] = [];
+  if (ia && !ia.ok) recomendacoes.push(`- URGENTE: a IA gerenciada não responde (${ia.detail}). Cliente pagante não recebe conteúdo.`);
   if (pubsFailed > 0) recomendacoes.push(`- ${pubsFailed} publicação(ões) falharam nas últimas 24h — ver seção Publicar do painel e os erros acima.`);
   if (jobsFailed > 0) recomendacoes.push(`- ${jobsFailed} geração(ões) falharam — conferir chave/limites do LLM.`);
   if (connsExpiring > 0) recomendacoes.push(`- ${connsExpiring} conexão(ões) social(is) expira(m) em ≤7 dias — os avisos automáticos de reconexão já saem por e-mail.`);
@@ -80,6 +83,7 @@ export async function runCeoReportCycle(now = new Date()) {
     "GERAÇÃO (24h)",
     `- Jobs: ${fmtGroup(jobs24h, ["status"])}`,
     `- Tokens: entrada ${usage24h._sum.inputTokens ?? 0} · saída ${usage24h._sum.outputTokens ?? 0}`,
+    `- IA gerenciada: ${ia ? `${ia.ok ? "respondendo" : "FORA DO AR"} (${ia.model ?? "sem modelo"}, ${ia.detail})` : "ainda não testada"}`,
     "",
     "PUBLICAÇÕES (24h)",
     `- Por rede/status: ${fmtGroup(pubs24h, ["platform", "status"])}`,

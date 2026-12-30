@@ -167,7 +167,12 @@ async function upsertConnection(
 }
 
 export async function disconnectSocial(tenantId: string, platform: Platform) {
-  await prisma.socialConnection.deleteMany({ where: { tenantId, platform } });
+  // O histórico do que saiu fica (connectionId vira null). O que ainda não saiu é cancelado:
+  // sem a conta conectada não há como publicar.
+  await prisma.$transaction([
+    prisma.publication.updateMany({ where: { tenantId, platform, status: "PENDING" }, data: { status: "CANCELLED", error: null } }),
+    prisma.socialConnection.deleteMany({ where: { tenantId, platform } }),
+  ]);
   return connectionStatus(tenantId, platform);
 }
 
@@ -264,7 +269,7 @@ export async function processNextPublication() {
   });
   if (claimed.count !== 1) return null;
 
-  const connection = await prisma.socialConnection.findUnique({ where: { id: publication.connectionId } });
+  const connection = publication.connectionId ? await prisma.socialConnection.findUnique({ where: { id: publication.connectionId } }) : null;
   if (!connection || liveStatus(connection.status, connection.tokenExpiresAt) !== "ACTIVE") {
     await prisma.publication.update({ where: { id: publication.id }, data: { status: "FAILED", lockedAt: null, error: "conexao_expirada_reconecte" } });
     return { id: publication.id, status: "FAILED" as const };
