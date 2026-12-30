@@ -1,6 +1,6 @@
 import { getActiveLlmProviderConfig } from "./llm-provider-config";
+import { postManagedChat } from "./openai-chat";
 import { postJsonToPublicUrl } from "./public-http";
-import { readSecretEnv } from "./runtime-config";
 import { getActiveTenantLlmCredential } from "./tenant-llm-credential";
 import type { CreateJobInput } from "./cortex-mvp";
 
@@ -46,20 +46,21 @@ type OpenAICompatibleResponse = {
 };
 
 const DEFAULT_MODEL = "deterministic-template-v1";
+const TEMPERATURE = 0.7;
+
+type ChatInput = { baseUrl: string; apiKey: string; model: string; messages: Array<{ role: string; content: string }>; maxTokens: number };
 
 // Chave do cliente → endereço informado por ele, sempre pelo cliente HTTP protegido.
-// Chave gerenciada → endereço definido pelo operador no /admin, fetch comum.
-async function postChatCompletion(baseUrl: string, apiKey: string, body: unknown, signal: AbortSignal, untrustedUrl: boolean) {
-  const url = `${baseUrl.replace(/\/$/, "")}/chat/completions`;
-  const headers = { authorization: `Bearer ${apiKey}` };
-  if (untrustedUrl) return postJsonToPublicUrl(url, headers, body, signal);
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { ...headers, "content-type": "application/json" },
-    body: JSON.stringify(body),
+// Chave gerenciada → endereço definido pelo operador no /admin.
+async function postChatCompletion(input: ChatInput, signal: AbortSignal, untrustedUrl: boolean) {
+  const { baseUrl, apiKey, ...request } = input;
+  if (!untrustedUrl) return postManagedChat({ baseUrl, apiKey }, { ...request, temperature: TEMPERATURE }, signal);
+  return postJsonToPublicUrl(
+    `${baseUrl.replace(/\/$/, "")}/chat/completions`,
+    { authorization: `Bearer ${apiKey}` },
+    { model: request.model, temperature: TEMPERATURE, max_tokens: request.maxTokens, messages: request.messages },
     signal,
-  });
-  return { status: response.status, text: await response.text() };
+  );
 }
 
 const isOkStatus = (status: number) => status >= 200 && status < 300;
@@ -72,7 +73,7 @@ export async function generateContentPackageArtifact(
   const startedAt = Date.now();
   const credential = await getActiveTenantLlmCredential(tenantId);
   const config = await getActiveLlmProviderConfig(tenantId);
-  const apiKey = credential?.apiKey ?? readSecretEnv("OPENAI_COMPATIBLE_API_KEY");
+  const apiKey = credential?.apiKey ?? config?.apiKey;
   const runtime = credential?.trialActive
     ? {
         provider: credential.provider,
@@ -110,14 +111,7 @@ export async function generateContentPackageArtifact(
 
   try {
     const response = await postChatCompletion(
-      runtime.baseUrl,
-      apiKey,
-      {
-        model: runtime.model,
-        temperature: 0.7,
-        max_tokens: getMaxOutputTokens(runtime.maxOutputTokens),
-        messages,
-      },
+      { baseUrl: runtime.baseUrl, apiKey, model: runtime.model, maxTokens: getMaxOutputTokens(runtime.maxOutputTokens), messages },
       controller.signal,
       runtime.byokTrial,
     );
@@ -168,18 +162,17 @@ export async function generateShortText(tenantId: string, systemPrompt: string, 
   try {
     const credential = await getActiveTenantLlmCredential(tenantId);
     const config = await getActiveLlmProviderConfig(tenantId);
-    const apiKey = credential?.apiKey ?? readSecretEnv("OPENAI_COMPATIBLE_API_KEY");
+    const apiKey = credential?.apiKey ?? config?.apiKey;
     const baseUrl = credential?.trialActive ? credential.baseUrl : config?.baseUrl;
     const model = credential?.trialActive ? credential.model : config?.model;
     if (!apiKey || !baseUrl || !model) return null;
 
     const response = await postChatCompletion(
-      baseUrl,
-      apiKey,
       {
+        baseUrl,
+        apiKey,
         model,
-        temperature: 0.7,
-        max_tokens: maxTokens,
+        maxTokens,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },

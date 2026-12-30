@@ -63,7 +63,7 @@ assert.match(page, /Painel administrativo Cortex/, "página admin deve ter títu
 assert.match(page, /AdminPanel/, "página admin deve renderizar AdminPanel");
 
 const panel = readFileSync(join(root, files.adminPanel), "utf8");
-for (const text of ["Superusuário", "Criar tenant", "Criar usuário", "Modelo padrão", "Provider", "Base URL", "Custo entrada", "Custo saída", "Modo de produção", "Quota mensal", "/api/admin"]) {
+for (const text of ["Superusuário", "Criar tenant", "Criar usuário", "IA dos planos pagos", "Provedor", "Endereço da API", "Chave de API", "test_model_config", "Custo entrada", "Custo saída", "Modo de produção", "Quota mensal", "/api/admin"]) {
  assert.match(panel, new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `AdminPanel deve conter ${text}`);
 }
 

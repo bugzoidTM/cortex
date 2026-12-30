@@ -7,7 +7,7 @@ import { PLANS, PlanId } from "./plans";
 
 type Payment = { paymentLinkUrl: string | null; brCode: string | null; qrCodeImage: string | null };
 
-const initialForm = { plan: "starter" as PlanId, name: "", company: "", email: "", password: "", phone: "", taxID: "" };
+const initialForm = { plan: "starter" as PlanId, name: "", company: "", email: "", password: "", taxID: "" };
 const POLL_MS = 5_000;
 
 export function SelfServiceCheckout() {
@@ -82,7 +82,6 @@ export function SelfServiceCheckout() {
         <Input label="Empresa ou marca" value={form.company} onChange={(company) => setForm({ ...form, company })} autoComplete="organization" minLength={2} required />
         <Input label="E-mail" type="email" value={form.email} onChange={(email) => setForm({ ...form, email })} autoComplete="email" required />
         <Input label="Senha (mínimo 12 caracteres)" type="password" value={form.password} onChange={(password) => setForm({ ...form, password })} autoComplete="new-password" minLength={12} required />
-        <Input label="Telefone (opcional)" type="tel" value={form.phone} onChange={(phone) => setForm({ ...form, phone })} autoComplete="tel" />
         <Input label="CPF ou CNPJ (opcional)" value={form.taxID} onChange={(taxID) => setForm({ ...form, taxID })} />
         <p className="text-xs leading-5 text-[#8FA3B8] md:col-span-2">
           Já tem conta? Use o mesmo e-mail e senha. Ao continuar, você concorda com os <Link className="underline" href="/termos">Termos de Uso</Link> e a <Link className="underline" href="/privacidade">Política de Privacidade</Link>. Cancele quando quiser; em até 7 dias, devolvemos o valor.
@@ -112,7 +111,7 @@ function PixPayment({ payment, paid }: { payment: Payment; paid: boolean }) {
         {paid ? "Pagamento confirmado. Abrindo seu painel..." : "Sua conta foi criada. Assim que o pagamento cair, esta página abre o painel sozinha. O link também foi para o seu e-mail."}
       </p>
       {payment.qrCodeImage && (
-        // eslint-disable-next-line @next/next/no-img-element -- QR vem pronto da Woovi, sem otimização a fazer
+        // eslint-disable-next-line @next/next/no-img-element -- QR vem pronto do Mercado Pago, sem otimização a fazer
         <img src={payment.qrCodeImage} alt="QR Code do Pix" width={220} height={220} className="mt-5 rounded-xl bg-white p-3" />
       )}
       {payment.brCode && (

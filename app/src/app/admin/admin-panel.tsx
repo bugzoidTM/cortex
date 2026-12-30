@@ -25,6 +25,7 @@ type ModelConfigRow = {
   outputCostPer1M: string;
   maxOutputTokens: number;
   timeoutMs: number;
+  apiKeyPreview: string | null;
   enabled: boolean;
   isDefault: boolean;
 };
@@ -62,17 +63,64 @@ const initialUser = { tenantId: "", email: "", name: "", password: "", role: "ow
 const initialModelConfig = {
   id: "",
   tenantId: "",
-  name: "CloseAI Qwen 3.7 Max",
-  provider: "closeai",
-  baseUrl: "https://closeai.nutef.com/v1",
-  model: "qwen3.7-max",
-  inputCostPer1M: "1.00",
-  outputCostPer1M: "4.00",
-  maxOutputTokens: "1800",
+  name: "",
+  provider: "",
+  baseUrl: "",
+  model: "",
+  inputCostPer1M: "0",
+  outputCostPer1M: "0",
+  // O pacote completo mede cerca de 3,6 mil tokens de saída; abaixo disso ele sai cortado.
+  maxOutputTokens: "6000",
   timeoutMs: "180000",
+  apiKey: "",
+  apiKeyPreview: "",
   enabled: true,
-  isDefault: true,
+  isDefault: false,
 };
+
+// Endereços oficiais compatíveis com o formato OpenAI. O modelo e o preço são do contrato
+// de cada provedor e mudam com o tempo, por isso ficam para o operador preencher.
+const PROVIDER_PRESETS = [
+  { provider: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1" },
+  { provider: "anthropic", label: "Anthropic (Claude)", baseUrl: "https://api.anthropic.com/v1" },
+  { provider: "google", label: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai" },
+  { provider: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1" },
+  { provider: "alibaba", label: "Qwen oficial (Alibaba Cloud)", baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1" },
+  { provider: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" },
+  { provider: "closeai", label: "Proxy da Nutef (contas Qwen)", baseUrl: "https://closeai.nutef.com/v1" },
+];
+
+const PROBE_MESSAGES: Record<string, string> = {
+  respondeu: "Respondeu. Pronto para usar.",
+  nao_configurada: "Falta a chave de API.",
+  resposta_vazia: "Conectou, mas a resposta veio vazia.",
+  sem_resposta: "Não respondeu em 45 segundos.",
+  erro_de_rede: "Não foi possível conectar. Confira o endereço.",
+  http_401: "Chave recusada pelo provedor (401).",
+  http_402: "Sem crédito no provedor (402).",
+  http_403: "Chave sem permissão para este modelo (403).",
+  http_404: "Modelo ou endereço não encontrado (404).",
+  http_429: "Limite ou crédito do provedor esgotado (429).",
+};
+
+function toModelForm(config: ModelConfigRow) {
+  return {
+    id: config.id,
+    tenantId: config.tenantId ?? "",
+    name: config.name,
+    provider: config.provider,
+    baseUrl: config.baseUrl,
+    model: config.model,
+    inputCostPer1M: config.inputCostPer1M,
+    outputCostPer1M: config.outputCostPer1M,
+    maxOutputTokens: String(config.maxOutputTokens),
+    timeoutMs: String(config.timeoutMs),
+    apiKey: "",
+    apiKeyPreview: config.apiKeyPreview ?? "",
+    enabled: config.enabled,
+    isDefault: config.isDefault,
+  };
+}
 
 const readinessPresentation = {
   done: { label: "OK", className: "text-[#7DC8F5]" },
@@ -86,6 +134,7 @@ export function AdminPanel() {
   const [tenantForm, setTenantForm] = useState(initialTenant);
   const [userForm, setUserForm] = useState(initialUser);
   const [modelForm, setModelForm] = useState(initialModelConfig);
+  const [probes, setProbes] = useState<Record<string, string>>({});
   const [editingQuota, setEditingQuota] = useState<Record<string, string>>({});
 
   async function loadAdmin() {
@@ -99,20 +148,7 @@ export function AdminPanel() {
     setData(payload);
     setUserForm((current) => ({ ...current, tenantId: current.tenantId || payload.tenantOptions[0]?.id || "" }));
     if (defaultModel) {
-      setModelForm({
-        id: defaultModel.id,
-        tenantId: defaultModel.tenantId ?? "",
-        name: defaultModel.name,
-        provider: defaultModel.provider,
-        baseUrl: defaultModel.baseUrl,
-        model: defaultModel.model,
-        inputCostPer1M: defaultModel.inputCostPer1M,
-        outputCostPer1M: defaultModel.outputCostPer1M,
-        maxOutputTokens: String(defaultModel.maxOutputTokens),
-        timeoutMs: String(defaultModel.timeoutMs),
-        enabled: defaultModel.enabled,
-        isDefault: defaultModel.isDefault,
-      });
+      setModelForm(toModelForm(defaultModel));
     }
     setStatus("Painel sincronizado com produção.");
   }
@@ -163,8 +199,10 @@ export function AdminPanel() {
   async function handleModelConfig(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
+      const { apiKeyPreview: _preview, ...form } = modelForm;
+      void _preview;
       await runAction("upsert_model_config", {
-        ...modelForm,
+        ...form,
         id: modelForm.id || undefined,
         tenantId: modelForm.tenantId || null,
         inputCostPer1M: Number(modelForm.inputCostPer1M),
@@ -174,8 +212,20 @@ export function AdminPanel() {
       });
       setStatus("Configuração de modelo salva para o worker.");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Erro ao salvar modelo.");
+      const message = error instanceof Error ? error.message : "Erro ao salvar modelo.";
+      setStatus(message === "api_key_required" ? "Informe a chave de API: este endereço ainda não tem uma chave salva." : message);
     }
+  }
+
+  async function testModelConfig(id: string) {
+    setProbes((current) => ({ ...current, [id]: "Testando..." }));
+    const response = await fetch("/api/admin", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "test_model_config", payload: { id } }),
+    }).catch(() => null);
+    const detail = (await response?.json().catch(() => null))?.probe?.detail as string | undefined;
+    setProbes((current) => ({ ...current, [id]: detail ? (PROBE_MESSAGES[detail] ?? `O provedor devolveu erro (${detail.replace("http_", "")}).`) : "O teste não terminou. Tente de novo." }));
   }
 
   async function updateTenantQuota(tenant: TenantRow) {
@@ -240,17 +290,31 @@ export function AdminPanel() {
       </section>
 
       <section className="rounded-3xl border border-[#2487D8]/20 bg-[#0C1A2E] p-5">
-        <h3 className="text-xl font-black">Modelo padrão</h3>
-        <p className="mt-2 text-sm text-[#D6D3C4]">Configuração usada pelo worker para novas gerações. A chave de API continua em Docker secret; modelo, endpoint, timeout e preço ficam no banco.</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-xl font-black">IA dos planos pagos</h3>
+          <button className="rounded-full border border-[#F5A623] px-4 py-2 text-sm font-black text-[#F5A623]" type="button" onClick={() => setModelForm(initialModelConfig)}>Adicionar outra IA</button>
+        </div>
+        <p className="mt-2 text-sm text-[#D6D3C4]">A IA marcada como padrão atende todos os clientes pagantes. Escolha o provedor, informe o modelo e a chave, salve e use Testar antes de marcar como padrão. A chave é guardada cifrada e não volta a aparecer.</p>
         <form className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-4" onSubmit={handleModelConfig}>
+          <label className="block text-sm font-bold text-[#D6D3C4]">
+            Provedor
+            <select className="mt-2 w-full rounded-2xl border border-white/10 bg-[#071120] px-4 py-3 text-[#ECEFF4]" value={PROVIDER_PRESETS.some((preset) => preset.baseUrl === modelForm.baseUrl) ? modelForm.baseUrl : ""} onChange={(event) => {
+              const preset = PROVIDER_PRESETS.find((item) => item.baseUrl === event.target.value);
+              if (preset) setModelForm({ ...modelForm, provider: preset.provider, baseUrl: preset.baseUrl, name: modelForm.id ? modelForm.name : preset.label });
+            }}>
+              <option value="">Outro (preencher à mão)</option>
+              {PROVIDER_PRESETS.map((preset) => <option key={preset.provider} value={preset.baseUrl}>{preset.label}</option>)}
+            </select>
+          </label>
           <Input label="Nome" value={modelForm.name} onChange={(value) => setModelForm({ ...modelForm, name: value })} required />
-          <Input label="Provider" value={modelForm.provider} onChange={(value) => setModelForm({ ...modelForm, provider: value })} required />
-          <Input label="Base URL" value={modelForm.baseUrl} onChange={(value) => setModelForm({ ...modelForm, baseUrl: value })} required />
+          <Input label="Identificador do provedor" value={modelForm.provider} onChange={(value) => setModelForm({ ...modelForm, provider: value })} required />
+          <Input label="Endereço da API" value={modelForm.baseUrl} onChange={(value) => setModelForm({ ...modelForm, baseUrl: value })} required />
           <Input label="Modelo" value={modelForm.model} onChange={(value) => setModelForm({ ...modelForm, model: value })} required />
-          <Input label="Custo entrada / 1M" value={modelForm.inputCostPer1M} onChange={(value) => setModelForm({ ...modelForm, inputCostPer1M: value })} type="number" required />
-          <Input label="Custo saída / 1M" value={modelForm.outputCostPer1M} onChange={(value) => setModelForm({ ...modelForm, outputCostPer1M: value })} type="number" required />
-          <Input label="Max output tokens" value={modelForm.maxOutputTokens} onChange={(value) => setModelForm({ ...modelForm, maxOutputTokens: value })} type="number" required />
-          <Input label="Timeout ms" value={modelForm.timeoutMs} onChange={(value) => setModelForm({ ...modelForm, timeoutMs: value })} type="number" required />
+          <Input label="Chave de API" value={modelForm.apiKey} onChange={(value) => setModelForm({ ...modelForm, apiKey: value })} type="password" autoComplete="off" placeholder={modelForm.apiKeyPreview ? `${modelForm.apiKeyPreview} (em branco mantém)` : modelForm.provider === "closeai" ? "usa a chave do servidor" : "cole a chave do provedor"} />
+          <Input label="Custo entrada / 1M (US$)" value={modelForm.inputCostPer1M} onChange={(value) => setModelForm({ ...modelForm, inputCostPer1M: value })} type="number" required />
+          <Input label="Custo saída / 1M (US$)" value={modelForm.outputCostPer1M} onChange={(value) => setModelForm({ ...modelForm, outputCostPer1M: value })} type="number" required />
+          <Input label="Máximo de tokens na resposta" value={modelForm.maxOutputTokens} onChange={(value) => setModelForm({ ...modelForm, maxOutputTokens: value })} type="number" required />
+          <Input label="Tempo limite (ms)" value={modelForm.timeoutMs} onChange={(value) => setModelForm({ ...modelForm, timeoutMs: value })} type="number" required />
           <label className="block text-sm font-bold text-[#D6D3C4]">
             Escopo
             <select className="mt-2 w-full rounded-2xl border border-white/10 bg-[#071120] px-4 py-3 text-[#ECEFF4]" value={modelForm.tenantId} onChange={(event) => setModelForm({ ...modelForm, tenantId: event.target.value })}>
@@ -264,10 +328,15 @@ export function AdminPanel() {
         </form>
         <div className="mt-4 grid gap-3 md:grid-cols-2">
           {data.modelConfigs.map((config) => (
-            <button className="rounded-2xl border border-white/10 bg-[#071120] p-4 text-left" key={config.id} type="button" onClick={() => setModelForm({ id: config.id, tenantId: config.tenantId ?? "", name: config.name, provider: config.provider, baseUrl: config.baseUrl, model: config.model, inputCostPer1M: config.inputCostPer1M, outputCostPer1M: config.outputCostPer1M, maxOutputTokens: String(config.maxOutputTokens), timeoutMs: String(config.timeoutMs), enabled: config.enabled, isDefault: config.isDefault })}>
-              <div className="flex justify-between gap-3"><b>{config.name}</b><span className="text-[#F5A623]">{config.isDefault ? "padrão" : config.enabled ? "ativo" : "inativo"}</span></div>
-              <p className="mt-1 text-sm text-[#D6D3C4]">{config.tenant} · {config.provider} · {config.model} · ${config.inputCostPer1M}/${config.outputCostPer1M} por 1M · {config.timeoutMs} ms</p>
-            </button>
+            <div className="rounded-2xl border border-white/10 bg-[#071120] p-4" key={config.id}>
+              <div className="flex justify-between gap-3"><b>{config.name}</b><span className="text-[#F5A623]">{config.isDefault ? "padrão" : config.enabled ? "reserva" : "inativa"}</span></div>
+              <p className="mt-1 break-words text-sm text-[#D6D3C4]">{config.tenant} · {config.provider} · {config.model} · ${config.inputCostPer1M}/${config.outputCostPer1M} por 1M · chave {config.apiKeyPreview ?? "do servidor"}</p>
+              <div className="mt-3 flex flex-wrap items-center gap-4 text-sm font-bold text-[#F5A623]">
+                <button className="underline" type="button" onClick={() => setModelForm(toModelForm(config))}>Editar</button>
+                <button className="underline" type="button" onClick={() => testModelConfig(config.id)}>Testar</button>
+                <span aria-live="polite" className="font-normal text-[#ECEFF4]">{probes[config.id]}</span>
+              </div>
+            </div>
           ))}
         </div>
       </section>
@@ -335,6 +404,6 @@ function Metric({ label, value }: { label: string; value: string | number }) {
   return <div className="rounded-3xl border border-[#2487D8]/20 bg-[#142A42] p-5"><p className="text-2xl font-black text-[#F5A623]">{value}</p><p className="mt-1 text-xs uppercase tracking-[0.18em] text-[#D6D3C4]">{label}</p></div>;
 }
 
-function Input({ label, value, onChange, type = "text", required = false, placeholder }: { label: string; value: string; onChange: (value: string) => void; type?: string; required?: boolean; placeholder?: string }) {
-  return <label className="block text-sm font-bold text-[#D6D3C4]">{label}<input className="mt-2 w-full rounded-2xl border border-white/10 bg-[#071120] px-4 py-3 text-[#ECEFF4]" type={type} value={value} onChange={(event) => onChange(event.target.value)} required={required} placeholder={placeholder} step="any" /></label>;
+function Input({ label, value, onChange, type = "text", required = false, placeholder, autoComplete }: { label: string; value: string; onChange: (value: string) => void; type?: string; required?: boolean; placeholder?: string; autoComplete?: string }) {
+  return <label className="block text-sm font-bold text-[#D6D3C4]">{label}<input className="mt-2 w-full rounded-2xl border border-white/10 bg-[#071120] px-4 py-3 text-[#ECEFF4]" type={type} value={value} onChange={(event) => onChange(event.target.value)} required={required} placeholder={placeholder} autoComplete={autoComplete} step="any" /></label>;
 }

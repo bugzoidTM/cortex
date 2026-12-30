@@ -24,7 +24,6 @@ docker stack deploy -c "$ROOT/deploy/cortex-stack.yml" cortex
 echo "== force-update (garante a imagem nova nas tasks, evita no-op de stack deploy) =="
 docker service update --force --image cortex:latest cortex_web
 docker service update --force --image cortex:latest cortex_worker
-docker service update --force --image cortex:latest cortex_backup
 
 echo "== health =="
 OK=0

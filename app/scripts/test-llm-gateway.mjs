@@ -10,7 +10,7 @@ const gateway = readFileSync(gatewayPath, "utf8");
 const requiredGatewayContracts = [
   "generateContentPackageArtifact",
   "getActiveLlmProviderConfig",
-  "OPENAI_COMPATIBLE_API_KEY",
+  "credential?.apiKey ?? config?.apiKey",
   "chat/completions",
   "deterministic-template-v1",
   "inputTokens",

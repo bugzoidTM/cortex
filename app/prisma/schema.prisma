@@ -62,6 +62,9 @@ model LLMProviderConfig {
   outputCostPer1M Decimal  @default(0) @db.Decimal(10, 4)
   maxOutputTokens Int      @default(1800)
   timeoutMs       Int      @default(180000)
+  // Chave própria desta configuração (API oficial). Vazia = segredo do proxy da Nutef.
+  encryptedApiKey String?
+  apiKeyPreview   String?
   enabled         Boolean  @default(true)
   isDefault       Boolean  @default(false)
   createdAt       DateTime @default(now())
@@ -174,8 +177,9 @@ model PaymentInvoice {
   id                 String        @id @default(cuid())
   tenantId           String
   subscriptionId     String?
-  wooviCorrelationID String        @unique
-  wooviChargeId      String?
+  // As colunas guardam o nome antigo (Woovi) para o banco não mudar na troca de gateway.
+  correlationId      String        @unique @map("wooviCorrelationID")
+  providerChargeId   String?       @map("wooviChargeId")
   status             InvoiceStatus @default(PENDING)
   amountCents        Int
   paymentLinkUrl     String?

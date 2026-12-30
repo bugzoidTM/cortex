@@ -1,6 +1,6 @@
 import { notifyAlert } from "./alerts";
 import { getActiveLlmProviderConfig } from "./llm-provider-config";
-import { readSecretEnv } from "./runtime-config";
+import { postManagedChat } from "./openai-chat";
 
 // Teste real da IA gerenciada. Sem clientes gerando, um modelo aposentado pelo provedor
 // passa despercebido até o primeiro pagante ficar sem conteúdo.
@@ -14,29 +14,26 @@ export function getLastLlmProbe() {
   return lastResult;
 }
 
-async function probe(): Promise<LlmProbeResult> {
-  const config = await getActiveLlmProviderConfig();
-  const apiKey = readSecretEnv("OPENAI_COMPATIBLE_API_KEY");
-  if (!config?.baseUrl || !apiKey) return { ok: false, model: config?.model ?? null, detail: "nao_configurada" };
+type ProbeTarget = { baseUrl: string; model: string; apiKey: string | undefined };
+
+export async function probeLlm(target: ProbeTarget | null, timeoutMs = PROBE_TIMEOUT_MS): Promise<LlmProbeResult> {
+  if (!target?.baseUrl || !target.apiKey) return { ok: false, model: target?.model ?? null, detail: "nao_configurada" };
+  const { model, baseUrl, apiKey } = target;
   try {
-    const response = await fetch(`${config.baseUrl.replace(/\/$/, "")}/chat/completions`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: config.model, max_tokens: 20, messages: [{ role: "user", content: "Responda apenas: ok" }] }),
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    });
-    if (!response.ok) return { ok: false, model: config.model, detail: `http_${response.status}` };
-    const payload = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    // Folga nos tokens: modelos que "pensam" gastam parte deles antes de responder.
+    const response = await postManagedChat({ baseUrl, apiKey }, { model, maxTokens: 500, messages: [{ role: "user", content: "Responda apenas: ok" }] }, AbortSignal.timeout(timeoutMs));
+    if (response.status < 200 || response.status > 299) return { ok: false, model, detail: `http_${response.status}` };
+    const payload = JSON.parse(response.text) as { choices?: Array<{ message?: { content?: string } }> };
     const answered = Boolean(payload.choices?.[0]?.message?.content?.trim());
-    return { ok: answered, model: config.model, detail: answered ? "respondeu" : "resposta_vazia" };
+    return { ok: answered, model, detail: answered ? "respondeu" : "resposta_vazia" };
   } catch (error) {
-    return { ok: false, model: config.model, detail: error instanceof Error && error.name === "TimeoutError" ? "sem_resposta" : "erro_de_rede" };
+    return { ok: false, model, detail: error instanceof Error && error.name === "TimeoutError" ? "sem_resposta" : "erro_de_rede" };
   }
 }
 
 // Alerta só na mudança de estado (caiu / voltou), para não encher a caixa de entrada.
 export async function runLlmProbeCycle() {
-  const result = await probe();
+  const result = await probeLlm(await getActiveLlmProviderConfig());
   const wasOk = lastResult?.ok ?? true;
   lastResult = result;
   if (wasOk && !result.ok) {

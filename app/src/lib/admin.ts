@@ -1,6 +1,14 @@
 import { z } from "zod";
+import { decryptApiKey, encryptApiKey, previewApiKey } from "./api-key-vault";
 import { hashPassword } from "./auth";
+import { probeLlm } from "./llm-probe";
 import { prisma } from "./prisma";
+import { isAllowedPublicUrl } from "./public-http";
+import { readSecretEnv } from "./runtime-config";
+
+// Único endereço que usa o segredo compartilhado do servidor. Qualquer outro (API oficial)
+// precisa da própria chave, senão a chave do proxy seria enviada a terceiros.
+const SHARED_KEY_HOST = "closeai.nutef.com";
 
 export const createTenantSchema = z.object({
   slug: z.string().min(2).max(60).regex(/^[a-z0-9-]+$/),
@@ -29,7 +37,7 @@ export const upsertModelConfigSchema = z.object({
   tenantId: z.string().min(1).nullable().optional(),
   name: z.string().min(2).max(120).default("default"),
   provider: z.string().min(2).max(80),
-  baseUrl: z.string().url(),
+  baseUrl: z.string().trim().url().refine(isAllowedPublicUrl, "base_url_not_allowed"),
   model: z.string().min(2).max(120),
   inputCostPer1M: z.coerce.number().min(0).max(1000).default(0),
   outputCostPer1M: z.coerce.number().min(0).max(1000).default(0),
@@ -37,7 +45,15 @@ export const upsertModelConfigSchema = z.object({
   timeoutMs: z.coerce.number().int().min(1000).max(300000).default(180000),
   enabled: z.coerce.boolean().default(true),
   isDefault: z.coerce.boolean().default(true),
+  // Em branco mantém a chave já salva.
+  apiKey: z.preprocess((value) => (typeof value === "string" && !value.trim() ? undefined : value), z.string().trim().min(8).max(4096).optional()),
 });
+
+export class ModelConfigKeyError extends Error {
+  constructor() {
+    super("api_key_required");
+  }
+}
 
 export const PRODUCTION_READINESS_ITEMS = [
   {
@@ -71,14 +87,14 @@ export const PRODUCTION_READINESS_ITEMS = [
     detail: "Rate limit persistente já protege POST /api/jobs por tenant/usuário/IP via RateLimitEvent, além de login, checkout, recuperação de senha e gestão de chave BYOK por IP. Próximo endurecimento: auditoria admin e políticas por plano.",
   },
   {
-    status: "done",
+    status: "partial",
     title: "Backup e restore PostgreSQL",
-    detail: "Backup diário no serviço Swarm cortex_backup (pg_dump -Fc, retenção 7d), cópia offsite via rclone para o MinIO e alerta de falha por webhook/e-mail.",
+    detail: "Desligado em 30/12/2026 por decisão do dono. Backup diário no serviço Swarm cortex_backup, religado com replicas: 1 na stack (pg_dump -Fc, retenção 7d), cópia offsite via rclone para o MinIO e alerta de falha por webhook/e-mail.",
   },
   {
     status: "done",
     title: "Checkout e billing",
-    detail: "Checkout self-service Woovi (Pix) com retomada de checkout abandonado e upgrade de trial; webhook idempotente; carência real de 5 dias; invoice Pix vencida vira EXPIRED com re-cobrança automática (inclusive para inadimplente); cancelamento self-service no fim do período; limpeza de checkouts nunca pagos.",
+    detail: "Checkout self-service com Pix do Mercado Pago com retomada de checkout abandonado e upgrade de trial; webhook assinado e conferência automática; carência real de 5 dias; invoice Pix vencida vira EXPIRED com re-cobrança automática (inclusive para inadimplente); cancelamento self-service no fim do período; limpeza de checkouts nunca pagos.",
   },
   {
     status: "done",
@@ -175,6 +191,7 @@ export async function getAdminDashboard() {
       outputCostPer1M: config.outputCostPer1M.toString(),
       maxOutputTokens: config.maxOutputTokens,
       timeoutMs: config.timeoutMs,
+      apiKeyPreview: config.apiKeyPreview,
       enabled: config.enabled,
       isDefault: config.isDefault,
       updatedAt: config.updatedAt,
@@ -226,8 +243,18 @@ export async function createAdminUser(input: unknown) {
 
 export async function upsertAdminModelConfig(input: unknown) {
   const parsed = upsertModelConfigSchema.parse(input);
-  const { id, ...data } = parsed;
-  const tenantId = data.tenantId ?? null;
+  const { id, apiKey, ...fields } = parsed;
+  const tenantId = fields.tenantId ?? null;
+  const current = id ? await prisma.lLMProviderConfig.findUniqueOrThrow({ where: { id } }) : null;
+
+  // A chave salva só acompanha o endereço para o qual foi cadastrada.
+  const host = new URL(fields.baseUrl).host;
+  const keepsKey = Boolean(current?.encryptedApiKey) && new URL((current as { baseUrl: string }).baseUrl).host === host;
+  if (!apiKey && !keepsKey && host !== SHARED_KEY_HOST) throw new ModelConfigKeyError();
+  const data = {
+    ...fields,
+    ...(apiKey ? { encryptedApiKey: encryptApiKey(apiKey), apiKeyPreview: previewApiKey(apiKey) } : keepsKey ? {} : { encryptedApiKey: null, apiKeyPreview: null }),
+  };
 
   return prisma.$transaction(async (tx) => {
     if (data.isDefault) {
@@ -238,9 +265,17 @@ export async function upsertAdminModelConfig(input: unknown) {
     }
 
     if (id) {
-      return tx.lLMProviderConfig.update({ where: { id }, data: { ...data, tenantId } });
+      return tx.lLMProviderConfig.update({ where: { id }, data: { ...data, tenantId }, select: { id: true } });
     }
 
-    return tx.lLMProviderConfig.create({ data: { ...data, tenantId } });
+    return tx.lLMProviderConfig.create({ data: { ...data, tenantId }, select: { id: true } });
   });
+}
+
+// Pergunta real ao modelo, para o operador saber se a chave e o nome estão certos.
+export async function testAdminModelConfig(input: unknown) {
+  const { id } = z.object({ id: z.string().min(1) }).parse(input);
+  const config = await prisma.lLMProviderConfig.findUniqueOrThrow({ where: { id } });
+  const apiKey = config.encryptedApiKey ? decryptApiKey(config.encryptedApiKey) : readSecretEnv("OPENAI_COMPATIBLE_API_KEY");
+  return probeLlm({ baseUrl: config.baseUrl, model: config.model, apiKey }, 45_000);
 }

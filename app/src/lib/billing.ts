@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { createWooviCharge, getWooviCharge } from "./woovi";
+import { createPixCharge, getOrder } from "./mercadopago";
 import { sendTransactionalEmail } from "./email";
 import { hashPassword, isSuperuserEmail, verifyPassword } from "./auth";
 import { notifyAlert } from "./alerts";
@@ -16,16 +16,17 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const GRACE_DAYS = 5;
 const PERIOD_DAYS = 30;
 const RENEWAL_LEAD_DAYS = 3;
+const FIRST_CHARGE_DAYS = 3;
 // Inadimplente recebe nova cobrança Pix (a anterior expira em ~7 dias) por até 30 dias antes de desistirmos.
 const PAST_DUE_RETRY_DAYS = 30;
 // Checkout nunca pago vira lixo depois disso e libera o e-mail/slug para nova tentativa.
 const ABANDONED_CHECKOUT_DAYS = 7;
-// Janela em que conferimos na Woovi cobranças ainda não confirmadas (cobre webhook perdido).
+// Janela em que conferimos no Mercado Pago cobranças ainda não confirmadas (cobre webhook perdido).
 const RECONCILE_WINDOW_DAYS = 10;
 
 type PlanKey = keyof typeof SELF_SERVICE_PLANS;
 
-// O formulário envia "" nos campos opcionais deixados em branco.
+// O formulário envia "" no campo opcional deixado em branco.
 const blankToUndefined = (value: unknown) => (typeof value === "string" && value.trim() === "" ? undefined : value);
 
 export const checkoutSchema = z.object({
@@ -34,7 +35,6 @@ export const checkoutSchema = z.object({
   company: z.string().min(2).max(120),
   email: z.string().email().transform((value) => value.toLowerCase()),
   password: z.string().min(12).max(160),
-  phone: z.preprocess(blankToUndefined, z.string().trim().min(8).max(30).optional()),
   taxID: z.preprocess(blankToUndefined, z.string().max(24).refine(isValidTaxId, "cpf_cnpj_invalido").transform(normalizeTaxId).optional()),
 });
 
@@ -118,7 +118,7 @@ export async function createSelfServiceCheckout(input: unknown) {
     tenantId: result.tenant.id,
     subscriptionId: result.subscription.id,
     invoiceId: result.invoice.id,
-    correlationID: charge.correlationID,
+    correlationId: charge.correlationId,
     paymentLinkUrl: charge.paymentLinkUrl,
     brCode: charge.brCode,
     qrCodeImage: charge.qrCodeImage,
@@ -139,7 +139,7 @@ async function createCheckoutForExistingAccount(userId: string, parsed: z.infer<
     throw new CheckoutConflictError("email_in_use");
   }
 
-  return startSubscription(user, membership.tenant.id, parsed.plan, { name: parsed.name, email: parsed.email, phone: parsed.phone, taxID: parsed.taxID });
+  return startSubscription(user, membership.tenant.id, parsed.plan, { name: parsed.name, email: parsed.email, taxID: parsed.taxID });
 }
 
 // Assinatura a partir do painel: quem já está logado escolhe só o plano.
@@ -192,7 +192,7 @@ async function startSubscription(user: { id: string; name: string | null }, tena
     tenantId,
     subscriptionId: result.subscription.id,
     invoiceId: result.invoice.id,
-    correlationID: charge.correlationID,
+    correlationId: charge.correlationId,
     paymentLinkUrl: charge.paymentLinkUrl,
     brCode: charge.brCode,
     qrCodeImage: charge.qrCodeImage,
@@ -200,35 +200,29 @@ async function startSubscription(user: { id: string; name: string | null }, tena
   };
 }
 
-type CheckoutCustomer = { name: string; email: string; phone?: string; taxID?: string };
+type CheckoutCustomer = { name: string; email: string; taxID?: string };
 
 async function createFirstCycleCharge(planKey: PlanKey, customer: CheckoutCustomer) {
   const plan = SELF_SERVICE_PLANS[planKey];
-  const correlationID = `cortex_${planKey}_${randomBytes(12).toString("hex")}`;
-  return createWooviCharge({
-    correlationID,
-    value: plan.amountCents,
-    comment: `Cortex ${plan.name} - primeiro ciclo mensal`,
-    customer: {
-      name: customer.name,
-      email: customer.email,
-      phone: customer.phone,
-      taxID: customer.taxID,
-    },
-    expiresIn: 3 * 24 * 60 * 60,
+  return createPixCharge({
+    correlationId: `cortex_${planKey}_${randomBytes(12).toString("hex")}`,
+    amountCents: plan.amountCents,
+    description: `Cortex ${plan.name} - primeiro ciclo mensal`,
+    customer: { name: customer.name, email: customer.email, taxID: customer.taxID },
+    expiresInDays: FIRST_CHARGE_DAYS,
   });
 }
 
-type WooviChargeResult = Awaited<ReturnType<typeof createWooviCharge>>;
+type PixCharge = Awaited<ReturnType<typeof createPixCharge>>;
 type PrismaTx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
-function createInvoiceRecord(tx: PrismaTx, tenantId: string, subscriptionId: string, amountCents: number, charge: WooviChargeResult) {
+function createInvoiceRecord(tx: PrismaTx, tenantId: string, subscriptionId: string, amountCents: number, charge: PixCharge) {
   return tx.paymentInvoice.create({
     data: {
       tenantId,
       subscriptionId,
-      wooviCorrelationID: charge.correlationID,
-      wooviChargeId: charge.wooviChargeId,
+      correlationId: charge.correlationId,
+      providerChargeId: charge.orderId,
       amountCents,
       paymentLinkUrl: charge.paymentLinkUrl,
       brCode: charge.brCode,
@@ -249,24 +243,61 @@ async function sendCheckoutCreatedEmail(to: string, userId: string, name: string
   }).catch(() => null);
 }
 
-type WooviWebhookPayload = {
-  event?: string;
-  correlationID?: string;
-  charge?: { correlationID?: string; paidAt?: string };
-  pix?: { charge?: { correlationID?: string; paidAt?: string } };
-};
+export type PaymentSyncOutcome = "confirmed" | "already_paid" | "refunded" | "pending" | "amount_mismatch" | "not_found" | "paid_without_invoice";
 
-export async function handleWooviChargeCompleted(payload: WooviWebhookPayload) {
-  const correlationID = payload.charge?.correlationID ?? payload.pix?.charge?.correlationID ?? payload.correlationID;
-  if (!correlationID) {
-    throw new Error("woovi_correlation_id_missing");
+const alertedOrders = new Set<string>();
+
+// Única porta de liberação: lê o pedido no Mercado Pago e aplica o que ele disser.
+// Webhook e conferência automática chamam a mesma função.
+export async function syncPaymentOrder(orderId: string): Promise<{ outcome: PaymentSyncOutcome }> {
+  const order = await getOrder(orderId);
+  if (!order?.id || !order.external_reference) return { outcome: "not_found" };
+
+  const paid = order.status === "processed";
+  const returned = order.status === "refunded" || order.status === "charged_back";
+  const invoice = await prisma.paymentInvoice.findUnique({ where: { correlationId: order.external_reference } });
+  // A mesma conta Mercado Pago recebe por outros produtos: só avisa quando a cobrança é nossa.
+  if (!invoice || invoice.providerChargeId !== order.id) {
+    return { outcome: paid && order.external_reference.startsWith("cortex_") ? "paid_without_invoice" : "not_found" };
+  }
+  if (returned) {
+    await endAccessAfterRefund(invoice.id, order.status as string);
+    return { outcome: "refunded" };
+  }
+  if (!paid) return { outcome: "pending" };
+
+  if (Math.round(Number(order.total_amount) * 100) !== invoice.amountCents) {
+    if (!alertedOrders.has(order.id)) {
+      alertedOrders.add(order.id);
+      await notifyAlert("Cortex: valor pago diferente do cobrado — conta não liberada", { orderId: order.id, pago: order.total_amount, cobradoCentavos: invoice.amountCents });
+    }
+    return { outcome: "amount_mismatch" };
   }
 
-  const paidAt = payload.charge?.paidAt ? new Date(payload.charge.paidAt) : new Date();
+  const paidAt = order.last_updated_date ? new Date(order.last_updated_date) : new Date();
+  const result = await confirmInvoicePaid(invoice.correlationId, { paidAt, rawPayload: order as object });
+  return { outcome: result.alreadyProcessed ? "already_paid" : "confirmed" };
+}
+
+// Devolução total ou contestação encerra a assinatura daquele pagamento.
+async function endAccessAfterRefund(invoiceId: string, reason: string) {
+  const invoice = await prisma.paymentInvoice.findUniqueOrThrow({ where: { id: invoiceId } });
+  if (!invoice.subscriptionId) return;
+  const ended = await prisma.subscription.updateMany({
+    where: { id: invoice.subscriptionId, status: { in: ["ACTIVE", "PAST_DUE"] } },
+    data: { status: "CANCELED" },
+  });
+  if (ended.count) {
+    await notifyAlert("Cortex: pagamento devolvido, assinatura encerrada", { correlationId: invoice.correlationId, motivo: reason });
+  }
+}
+
+export async function confirmInvoicePaid(correlationId: string, payment: { paidAt?: Date; rawPayload?: object } = {}) {
+  const paidAt = payment.paidAt ?? new Date();
 
   const result = await prisma.$transaction(async (tx) => {
     const invoice = await tx.paymentInvoice.findUniqueOrThrow({
-      where: { wooviCorrelationID: correlationID },
+      where: { correlationId },
       include: { subscription: true, tenant: { include: { memberships: { include: { user: true }, take: 1 } } } },
     });
 
@@ -274,7 +305,7 @@ export async function handleWooviChargeCompleted(payload: WooviWebhookPayload) {
     // Só quem consegue virar a invoice para PAID recalcula período e envia e-mail.
     const claimed = await tx.paymentInvoice.updateMany({
       where: { id: invoice.id, status: { not: "PAID" } },
-      data: { status: "PAID", paidAt, rawPayload: payload },
+      data: { status: "PAID", paidAt, rawPayload: payment.rawPayload },
     });
     if (claimed.count !== 1) {
       return { invoice, subscription: invoice.subscription, user: invoice.tenant.memberships[0]?.user, alreadyProcessed: true, duplicated: false };
@@ -330,7 +361,7 @@ export async function handleWooviChargeCompleted(payload: WooviWebhookPayload) {
   });
 
   if (result.duplicated) {
-    await notifyAlert("Cortex: cliente com dois pagamentos ativos — conferir devolução", { correlationID });
+    await notifyAlert("Cortex: cliente com dois pagamentos ativos — conferir devolução", { correlationId });
   }
 
   if (!result.alreadyProcessed && result.user) {
@@ -346,32 +377,33 @@ export async function handleWooviChargeCompleted(payload: WooviWebhookPayload) {
   return result;
 }
 
-// Confere na Woovi as cobranças recentes que ainda não confirmamos. A liberação do cliente
-// não pode depender só do webhook: se ele falhar ou estiver mal cadastrado, o Pix pago
-// ficaria sem acesso. handleWooviChargeCompleted é idempotente, então os dois convivem.
+// Confere no Mercado Pago as cobranças recentes que ainda não confirmamos. A liberação do
+// cliente não pode depender só do webhook: se ele falhar ou estiver mal cadastrado, o Pix
+// pago ficaria sem acesso. syncPaymentOrder é idempotente, então os dois convivem.
 export async function reconcileRecentInvoices(now = new Date()) {
   const invoices = await prisma.paymentInvoice.findMany({
-    where: { status: { not: "PAID" }, createdAt: { gte: new Date(now.getTime() - RECONCILE_WINDOW_DAYS * DAY_MS) } },
+    where: { status: { not: "PAID" }, providerChargeId: { not: null }, createdAt: { gte: new Date(now.getTime() - RECONCILE_WINDOW_DAYS * DAY_MS) } },
     orderBy: { createdAt: "desc" },
-    select: { wooviCorrelationID: true },
+    select: { providerChargeId: true },
     take: 50,
   });
 
   let recovered = 0;
+  let failure: unknown = null;
   for (const invoice of invoices) {
-    const charge = await getWooviCharge(invoice.wooviCorrelationID);
-    if (charge?.status !== "COMPLETED") continue;
-    const result = await handleWooviChargeCompleted({
-      event: "CORTEX:RECONCILED",
-      charge: { correlationID: invoice.wooviCorrelationID, paidAt: charge.paidAt },
-    });
-    if (!result.alreadyProcessed) recovered += 1;
+    try {
+      const { outcome } = await syncPaymentOrder(invoice.providerChargeId as string);
+      if (outcome === "confirmed") recovered += 1;
+    } catch (error) {
+      failure = error;
+    }
   }
+  if (failure) throw failure;
 
   return { checked: invoices.length, recovered };
 }
 
-// Gera a cobrança do próximo ciclo (nova invoice PENDING + cobrança Woovi) e avisa o titular.
+// Gera a cobrança do próximo ciclo (nova invoice PENDING + cobrança Pix) e avisa o titular.
 // Idempotente por ciclo: os chamadores garantem que não há invoice PENDING viva antes de chamar.
 export async function createRenewalInvoice(subscriptionId: string) {
   const subscription = await prisma.subscription.findUniqueOrThrow({
@@ -389,25 +421,24 @@ export async function createRenewalInvoice(subscriptionId: string) {
     amountCents: subscription.amountCents,
     monthlyQuota: subscription.monthlyQuota,
   };
-  const correlationID = `cortex_${subscription.plan}_renew_${randomBytes(12).toString("hex")}`;
   const dueDate = subscription.currentPeriodEnd ? subscription.currentPeriodEnd.toLocaleDateString("pt-BR") : "em breve";
   // Assinatura que nunca ativou (checkout pendente) recebe cobrança de primeiro ciclo, não de renovação.
   const isFirstCycle = !subscription.currentPeriodStart;
 
-  const charge = await createWooviCharge({
-    correlationID,
-    value: subscription.amountCents,
-    comment: `Cortex ${plan.name} - ${isFirstCycle ? "primeiro ciclo mensal" : "renovação mensal"}`,
+  const charge = await createPixCharge({
+    correlationId: `cortex_${subscription.plan}_renew_${randomBytes(12).toString("hex")}`,
+    amountCents: subscription.amountCents,
+    description: `Cortex ${plan.name} - ${isFirstCycle ? "primeiro ciclo mensal" : "renovação mensal"}`,
     customer: { name: owner.name ?? subscription.tenant.name, email: owner.email },
-    expiresIn: (RENEWAL_LEAD_DAYS + 4) * 24 * 60 * 60,
+    expiresInDays: RENEWAL_LEAD_DAYS + 4,
   });
 
   const invoice = await prisma.paymentInvoice.create({
     data: {
       tenantId: subscription.tenantId,
       subscriptionId: subscription.id,
-      wooviCorrelationID: charge.correlationID,
-      wooviChargeId: charge.wooviChargeId,
+      correlationId: charge.correlationId,
+      providerChargeId: charge.orderId,
       amountCents: subscription.amountCents,
       paymentLinkUrl: charge.paymentLinkUrl,
       brCode: charge.brCode,

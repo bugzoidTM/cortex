@@ -1,3 +1,4 @@
+import { decryptApiKey } from "./api-key-vault";
 import { readSecretEnv } from "./runtime-config";
 import { prisma } from "./prisma";
 
@@ -10,10 +11,11 @@ export type ActiveLlmProviderConfig = {
   outputCostPer1M: string;
   maxOutputTokens: number;
   timeoutMs: number;
+  apiKey: string | undefined;
   source: "database" | "env";
 };
 
-const ENV_FALLBACK_CONFIG: ActiveLlmProviderConfig = {
+const ENV_FALLBACK_CONFIG: Omit<ActiveLlmProviderConfig, "apiKey"> = {
   id: null,
   provider: process.env.OPENAI_COMPATIBLE_PROVIDER ?? "openai-compatible",
   baseUrl: process.env.OPENAI_COMPATIBLE_BASE_URL ?? "",
@@ -24,6 +26,11 @@ const ENV_FALLBACK_CONFIG: ActiveLlmProviderConfig = {
   timeoutMs: parsePositiveInt(process.env.OPENAI_COMPATIBLE_TIMEOUT_MS, 60000, 300000),
   source: "env",
 };
+
+// Segredo do proxy da Nutef: vale só para configuração sem chave própria.
+function sharedApiKey() {
+  return readSecretEnv("OPENAI_COMPATIBLE_API_KEY");
+}
 
 export async function getActiveLlmProviderConfig(tenantId?: string | null): Promise<ActiveLlmProviderConfig | null> {
   try {
@@ -44,7 +51,7 @@ export async function getActiveLlmProviderConfig(tenantId?: string | null): Prom
       }));
 
     if (!config) {
-      return ENV_FALLBACK_CONFIG.baseUrl ? ENV_FALLBACK_CONFIG : null;
+      return ENV_FALLBACK_CONFIG.baseUrl ? { ...ENV_FALLBACK_CONFIG, apiKey: sharedApiKey() } : null;
     }
 
     return {
@@ -56,17 +63,19 @@ export async function getActiveLlmProviderConfig(tenantId?: string | null): Prom
       outputCostPer1M: config.outputCostPer1M.toString(),
       maxOutputTokens: config.maxOutputTokens,
       timeoutMs: config.timeoutMs,
+      apiKey: config.encryptedApiKey ? decryptApiKey(config.encryptedApiKey) : sharedApiKey(),
       source: "database",
     };
-  } catch {
-    return ENV_FALLBACK_CONFIG.baseUrl ? ENV_FALLBACK_CONFIG : null;
+  } catch (error) {
+    console.error(JSON.stringify({ event: "llm_config_error", error: error instanceof Error ? error.message : "unknown" }));
+    return ENV_FALLBACK_CONFIG.baseUrl ? { ...ENV_FALLBACK_CONFIG, apiKey: sharedApiKey() } : null;
   }
 }
 
 export async function getLlmRuntimeStatus() {
-  const apiKey = readSecretEnv("OPENAI_COMPATIBLE_API_KEY");
   const openaiCompatibleApiKeyFile = process.env.OPENAI_COMPATIBLE_API_KEY_FILE;
   const config = await getActiveLlmProviderConfig();
+  const apiKey = config?.apiKey;
 
   return {
     configured: Boolean(apiKey && config?.baseUrl),
@@ -77,7 +86,7 @@ export async function getLlmRuntimeStatus() {
     maskedBaseUrl: maskBaseUrl(config?.baseUrl),
     hasApiKey: Boolean(apiKey),
     hasApiKeyFile: Boolean(openaiCompatibleApiKeyFile),
-    apiKeySource: apiKey ? (process.env.OPENAI_COMPATIBLE_API_KEY ? "env" : "file") : "missing",
+    apiKeySource: !apiKey ? "missing" : apiKey !== sharedApiKey() ? "database" : process.env.OPENAI_COMPATIBLE_API_KEY ? "env" : "file",
     maxOutputTokens: config?.maxOutputTokens ?? null,
     timeoutMs: config?.timeoutMs ?? null,
     inputCostPer1M: config?.inputCostPer1M ?? "0",

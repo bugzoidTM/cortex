@@ -35,7 +35,7 @@ for (const text of [
   assert.ok(providerConfig.includes(text), `Provider config sem contrato obrigatório: ${text}`);
 }
 
-assert.ok(gateway.includes("readSecretEnv"), "LLM Gateway deve ler API key via env ou Docker secret file");
+assert.ok(providerConfig.includes('readSecretEnv("OPENAI_COMPATIBLE_API_KEY")') && gateway.includes("config?.apiKey"), "LLM Gateway deve ler API key via env ou Docker secret file");
 assert.ok(route.includes("getLlmRuntimeStatus"), "GET /api/runtime deve retornar status do provider salvo no banco");
 assert.ok(route.includes("database"), "GET /api/runtime deve incluir status sanitizado do banco");
 assert.ok(!route.includes("OPENAI_COMPATIBLE_API_KEY,"), "Status runtime não pode expor segredo bruto");

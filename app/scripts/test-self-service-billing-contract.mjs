@@ -7,10 +7,10 @@ const files = {
   schema: join(root, "prisma/schema.prisma"),
   pkg: join(root, "package.json"),
   billing: join(root, "src/lib/billing.ts"),
-  woovi: join(root, "src/lib/woovi.ts"),
+  mercadopago: join(root, "src/lib/mercadopago.ts"),
   email: join(root, "src/lib/email.ts"),
   checkoutRoute: join(root, "src/app/api/checkout/route.ts"),
-  webhookRoute: join(root, "src/app/api/webhooks/woovi/route.ts"),
+  webhookRoute: join(root, "src/app/api/webhooks/mercadopago/route.ts"),
   forgotRoute: join(root, "src/app/api/auth/forgot-password/route.ts"),
   resetRoute: join(root, "src/app/api/auth/reset-password/route.ts"),
   checkoutUi: join(root, "src/app/components/self-service-checkout.tsx"),
@@ -22,7 +22,7 @@ const files = {
   mediaRoute: join(root, "src/app/api/media/generate/route.ts"),
   publicationsRoute: join(root, "src/app/api/publications/route.ts"),
   runtime: join(root, "src/app/api/runtime/route.ts"),
-  docs: join(root, "docs/woovi-self-service.md"),
+  docs: join(root, "docs/pagamento-mercado-pago.md"),
   stack: join(root, "../deploy/cortex-stack.yml"),
 };
 
@@ -36,7 +36,8 @@ for (const text of [
   "model PaymentInvoice",
   "model PasswordResetToken",
   "model EmailMessage",
-  "wooviCorrelationID",
+  "correlationId",
+  "providerChargeId",
   "paymentLinkUrl",
   "currentPeriodEnd",
   "pastDueSince",
@@ -48,24 +49,17 @@ const billing = readFileSync(files.billing, "utf8");
 for (const text of [
   "SELF_SERVICE_PLANS",
   "createSelfServiceCheckout",
-  "handleWooviChargeCompleted",
+  "syncPaymentOrder",
+  "confirmInvoicePaid",
   "assertTenantBillingActive",
   "BillingBlockedError",
-  "createWooviCharge",
+  "createPixCharge",
   "sendTransactionalEmail",
 ]) assert.ok(billing.includes(text), `billing precisa conter ${text}`);
 
-const woovi = readFileSync(files.woovi, "utf8");
-for (const text of [
-  "WOOVI_APP_ID",
-  "WOOVI_API_BASE_URL",
-  "Authorization",
-  "/api/v1/charge",
-  "correlationID",
-  "paymentLinkUrl",
-  "brCode",
-]) assert.ok(woovi.includes(text), `woovi lib precisa conter ${text}`);
-assert.ok(!woovi.includes("Bearer"), "Woovi Authorization não deve usar Bearer");
+const mercadopago = readFileSync(files.mercadopago, "utf8");
+for (const text of ["MERCADOPAGO_ACCESS_TOKEN", "MERCADOPAGO_WEBHOOK_SECRET", "/v1/orders", "x-idempotency-key", "timingSafeEqual", "/sandbox/"])
+  assert.ok(mercadopago.includes(text), `mercadopago lib precisa conter ${text}`);
 
 const email = readFileSync(files.email, "utf8");
 for (const text of ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "EmailMessage", "sendTransactionalEmail", "nodemailer"]) {
@@ -77,8 +71,9 @@ for (const text of ["POST", "createSelfServiceCheckout", "paymentLinkUrl", "chec
   assert.ok(checkoutRoute.includes(text), `checkout route precisa conter ${text}`);
 
 const webhookRoute = readFileSync(files.webhookRoute, "utf8");
-for (const text of ["OPENPIX:CHARGE_COMPLETED", "CORTEX_WOOVI_WEBHOOK_SECRET", "handleWooviChargeCompleted", "correlationID"])
+for (const text of ["isValidWebhookSignature", "syncPaymentOrder", "invalid_signature"])
   assert.ok(webhookRoute.includes(text), `webhook route precisa conter ${text}`);
+assert.ok(!webhookRoute.includes("confirmInvoicePaid"), "webhook não pode confirmar pagamento sem consultar o Mercado Pago");
 
 const forgotRoute = readFileSync(files.forgotRoute, "utf8");
 const resetRoute = readFileSync(files.resetRoute, "utf8");
@@ -109,14 +104,16 @@ for (const [id, cents] of [...billing.matchAll(/^ {2}(\w+): \{ name: "[^"]+", am
 }
 
 const runtime = readFileSync(files.runtime, "utf8");
-assert.ok(runtime.includes("woovi") && runtime.includes("email"), "runtime deve expor status sanitizado de Woovi e email");
+assert.ok(runtime.includes("getPaymentRuntimeStatus") && runtime.includes("email"), "runtime deve expor status sanitizado de pagamento e email");
 
 const docs = readFileSync(files.docs, "utf8");
-for (const text of ["Api/Plugins", "AppID", "Authorization sem Bearer", "Novo Webhook", "OPENPIX:CHARGE_COMPLETED", "CORTEX_WOOVI_WEBHOOK_SECRET", "WOOVI_APP_ID_FILE"])
-  assert.ok(docs.includes(text), `docs Woovi deve conter ${text}`);
+for (const text of ["Orders API", "/api/webhooks/mercadopago", "MERCADOPAGO_ACCESS_TOKEN_FILE", "MERCADOPAGO_WEBHOOK_SECRET_FILE"])
+  assert.ok(docs.includes(text), `docs de pagamento devem conter ${text}`);
+const stack = readFileSync(files.stack, "utf8");
+assert.ok(!stack.includes("ALLOW_SANDBOX") && !/woovi/i.test(stack), "produção não pode aceitar sandbox nem depender da Woovi");
 
 const pkg = JSON.parse(readFileSync(files.pkg, "utf8"));
 assert.equal(pkg.scripts["test:self-service-billing"], "node scripts/test-self-service-billing-contract.mjs");
 assert.ok(pkg.dependencies.nodemailer, "nodemailer deve ser dependência");
 
-console.log("Contrato self-service billing Woovi + e-mails OK");
+console.log("Contrato self-service billing Mercado Pago + e-mails OK");

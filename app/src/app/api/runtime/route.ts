@@ -2,11 +2,11 @@ import { AuthRequiredError, requireSuperuserSession, SuperuserRequiredError } fr
 import { getEmailRuntimeStatus } from "@/lib/email";
 import { getLlmRuntimeStatus } from "@/lib/llm-provider-config";
 import { prisma } from "@/lib/prisma";
-import { getWooviRuntimeStatus } from "@/lib/woovi";
+import { getPaymentRuntimeStatus } from "@/lib/mercadopago";
 
 export const dynamic = "force-dynamic";
 
-// Diagnóstico operacional (provider LLM, Woovi, SMTP): só superusuário.
+// Diagnóstico operacional (provider LLM, pagamento, SMTP): só superusuário.
 // Uptime externo deve usar /api/health, que é público e não expõe configuração.
 export async function GET() {
   try {
@@ -33,7 +33,7 @@ export async function GET() {
         latencyMs: Date.now() - startedAt,
       },
       llm: await getLlmRuntimeStatus(),
-      woovi: getWooviRuntimeStatus(),
+      payment: getPaymentRuntimeStatus(),
       email: getEmailRuntimeStatus(),
     });
   } catch (error) {
@@ -45,7 +45,7 @@ export async function GET() {
           latencyMs: Date.now() - startedAt,
         },
         llm: await getLlmRuntimeStatus(),
-        woovi: getWooviRuntimeStatus(),
+        payment: getPaymentRuntimeStatus(),
         email: getEmailRuntimeStatus(),
         error: error instanceof Error ? error.message : "unknown_error",
       },

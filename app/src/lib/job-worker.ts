@@ -48,7 +48,7 @@ async function maybeRunBillingCycle() {
   }
 }
 
-// Pix pago sem webhook: confere na Woovi e libera o cliente mesmo assim.
+// Pix pago sem webhook: confere no Mercado Pago e libera o cliente mesmo assim.
 async function maybeReconcileInvoices() {
   const intervalMs = Number(process.env.CORTEX_RECONCILE_INTERVAL_MS ?? RECONCILE_INTERVAL_MS.toString());
   const now = Date.now();

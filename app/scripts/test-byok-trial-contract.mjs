@@ -6,6 +6,7 @@ const root = process.cwd();
 const schemaPath = join(root, "prisma/schema.prisma");
 const gatewayPath = join(root, "src/lib/llm-gateway.ts");
 const credentialLibPath = join(root, "src/lib/tenant-llm-credential.ts");
+const vaultPath = join(root, "src/lib/api-key-vault.ts");
 const credentialRoutePath = join(root, "src/app/api/llm-credential/route.ts");
 const uiPath = join(root, "src/app/painel/dashboard.tsx");
 const adminPath = join(root, "src/lib/admin.ts");
@@ -35,15 +36,19 @@ assert.match(schema, /@@unique\(\[tenantId\]\)/, "credencial deve ser única por
 
 const credentialLib = readFileSync(credentialLibPath, "utf8");
 for (const text of [
-  "CORTEX_BYOK_ENCRYPTION_SECRET",
-  "createCipheriv",
-  "createDecipheriv",
+  "encryptApiKey(parsed.apiKey)",
+  "decryptApiKey(credential.encryptedApiKey)",
   "TRIAL_DAYS = 14",
   "getActiveTenantLlmCredential",
   "upsertTenantLlmCredential",
   "deleteTenantLlmCredential",
 ]) {
   assert.ok(credentialLib.includes(text), `lib BYOK deve conter ${text}`);
+}
+
+const vault = readFileSync(vaultPath, "utf8");
+for (const text of ["CORTEX_BYOK_ENCRYPTION_SECRET", "createCipheriv", "createDecipheriv", "aes-256-gcm"]) {
+  assert.ok(vault.includes(text), `cofre de chaves deve conter ${text}`);
 }
 
 const route = readFileSync(credentialRoutePath, "utf8");
@@ -64,6 +69,8 @@ for (const text of ["/api/llm-credential", "teste de 14 dias", "Sua chave de API
 
 const admin = readFileSync(adminPath, "utf8");
 assert.ok(admin.includes("Trial self-service BYOK 14 dias"), "readiness/admin deve citar trial self-service BYOK 14 dias");
+// A chave da API oficial nunca volta para a tela nem vai para endereço de terceiros.
+assert.ok(!/encryptedApiKey: config\.encryptedApiKey/.test(admin) && admin.includes("SHARED_KEY_HOST"), "admin não pode expor chave nem enviar a compartilhada a outro host");
 assert.ok(admin.includes("Checkout e billing"), "readiness deve manter billing como item operacional");
 
 const page = readFileSync(pagePath, "utf8");

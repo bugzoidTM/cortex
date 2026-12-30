@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 // Exclusão de conta (LGPD art. 18): remove o usuário e os tenants dos quais ele é o único
 // membro, em cascata (perfil de marca, briefings, jobs, artifacts, ledger, assinaturas,
-// invoices). O histórico de pagamento permanece no provedor (Woovi) por obrigação fiscal.
+// invoices). O histórico de pagamento permanece no provedor (Mercado Pago) por obrigação fiscal.
 
 const schema = z.object({ password: z.string().min(8).max(200) });
 
