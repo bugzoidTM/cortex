@@ -3,8 +3,8 @@ import { z } from "zod";
 import { prisma } from "./prisma";
 import { OAB_FORMAT, sectorOf } from "./professions";
 
-// Clientes atendidos pela equipe. A conta do cliente é um tenant próprio (dados isolados) e
-// quem opera entra nela com o papel "operator".
+// Dois modos, com as mesmas ferramentas. Autogerenciado: a pessoa se cadastra e aprova os
+// próprios posts. Atendido: a equipe opera a conta com o papel "operator" e o cliente aprova por link.
 export const OPERATOR_ROLE = "operator";
 export const PILOT_PLAN = "piloto";
 export const CLIENT_CONNECT_COOKIE = "cortex_conexao";
@@ -31,11 +31,31 @@ const REGISTRATION_ISSUE = { message: "oab_invalida", path: ["registration"] };
 
 export const clientProfileSchema = profileFields.refine(hasValidRegistration, REGISTRATION_ISSUE);
 
-export const createClientSchema = profileFields.extend({
-  name: z.string().trim().min(2).max(120),
+const voiceFields = {
   audience: z.string().trim().min(3).max(600),
   tone: z.string().trim().min(3).max(400).default("claro, próximo e didático"),
-}).refine(hasValidRegistration, REGISTRATION_ISSUE);
+};
+
+export const createClientSchema = profileFields.extend({ name: z.string().trim().min(2).max(120), ...voiceFields }).refine(hasValidRegistration, REGISTRATION_ISSUE);
+
+// Primeiro perfil de quem se cadastrou sozinho: público e tom vêm juntos, porque o cadastro
+// só deixa valores de preenchimento e a pauta escreveria para "cliente em teste".
+const firstProfileSchema = profileFields.extend(voiceFields).refine(hasValidRegistration, REGISTRATION_ISSUE);
+const BRAND_PROMISE = "explicar com clareza os assuntos da profissão";
+const restrictionsFor = (profession: string) => sectorOf(profession) === "advocacia" ? ["sem promessa de resultado", "sem convite à contratação", "sem caso concreto de cliente"] : ["sem promessa exagerada", "sem dado inventado"];
+
+export async function saveClientProfile(tenantId: string, input: unknown) {
+  if (await prisma.clientProfile.findUnique({ where: { tenantId }, select: { tenantId: true } })) {
+    await prisma.clientProfile.update({ where: { tenantId }, data: clientProfileSchema.parse(input) });
+    return;
+  }
+  const { audience, tone, ...profile } = firstProfileSchema.parse(input);
+  const brand = { audience, tone, promise: BRAND_PROMISE, restrictions: restrictionsFor(profile.profession) };
+  await prisma.$transaction([
+    prisma.clientProfile.upsert({ where: { tenantId }, update: profile, create: { tenantId, ...profile } }),
+    prisma.brandProfile.upsert({ where: { tenantId }, update: { audience, tone }, create: { tenantId, ...brand } }),
+  ]);
+}
 
 export async function createManagedClient(userId: string, input: unknown) {
   const { name, audience, tone, ...profile } = createClientSchema.parse(input);
@@ -52,8 +72,8 @@ export async function createManagedClient(userId: string, input: unknown) {
         create: {
           tone,
           audience,
-          promise: "explicar com clareza os assuntos da profissão",
-          restrictions: sectorOf(profile.profession) === "advocacia" ? ["sem promessa de resultado", "sem convite à contratação", "sem caso concreto de cliente"] : ["sem promessa exagerada", "sem dado inventado"],
+          promise: BRAND_PROMISE,
+          restrictions: restrictionsFor(profile.profession),
         },
       },
     },

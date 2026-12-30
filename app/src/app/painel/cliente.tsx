@@ -58,7 +58,7 @@ const EMPTY: Profile = { profession: "", professionalName: "", registration: "",
 const DAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 const toggle = <T,>(list: T[], item: T) => (list.includes(item) ? list.filter((value) => value !== item) : [...list, item]);
 
-function ProfileFields({ profile, setProfile }: { profile: Profile; setProfile: (profile: Profile) => void }) {
+function ProfileFields({ profile, setProfile, own = false }: { profile: Profile; setProfile: (profile: Profile) => void; own?: boolean }) {
   const set = (patch: Partial<Profile>) => setProfile({ ...profile, ...patch });
   const lawyer = sectorOf(profile.profession) === "advocacia";
   const council = uncheckedCouncil(profile.profession);
@@ -68,7 +68,7 @@ function ProfileFields({ profile, setProfile }: { profile: Profile; setProfile: 
         <Field label="Profissão" value={profile.profession} onChange={(v) => set({ profession: v })} minLength={3} placeholder="Arquiteta, contador, advogada, consultor de RH" />
         {profile.profession.trim().length > 2 && (
           <p className="mt-2 text-xs text-[#8FA3B8]">
-            {lawyer ? "Revisão pelas regras de publicidade da OAB." : council ? `Revisão geral. As regras de publicidade do ${council} ainda não estão no Cortex: leia cada texto com elas em mente antes de enviar.` : "Revisão geral: promessas exageradas, dados sem fonte e afirmações arriscadas."}
+            {lawyer ? "Revisão pelas regras de publicidade da OAB." : council ? `Revisão geral. As regras de publicidade do ${council} ainda não estão no Cortex: leia cada texto com elas em mente antes de ${own ? "aprovar" : "enviar"}.` : "Revisão geral: promessas exageradas, dados sem fonte e afirmações arriscadas."}
           </p>
         )}
       </div>
@@ -76,7 +76,7 @@ function ProfileFields({ profile, setProfile }: { profile: Profile; setProfile: 
         <Field label="Nome profissional" value={profile.professionalName} onChange={(v) => set({ professionalName: v })} minLength={3} placeholder="Ana Souza" />
         <Field label={lawyer ? "Inscrição na OAB" : "Registro no conselho (se houver)"} value={profile.registration} onChange={(v) => set({ registration: v })} required={lawyer} placeholder={lawyer ? "OAB/BA 12.345" : "CRC-BA 12345/O"} />
       </div>
-      <Area label="Áreas de atuação" value={profile.areas} onChange={(v) => set({ areas: v })} rows={2} minLength={3} placeholder="O que ele faz e quer divulgar" />
+      <Area label="Áreas de atuação" value={profile.areas} onChange={(v) => set({ areas: v })} rows={2} minLength={3} placeholder={own ? "O que você faz e quer divulgar" : "O que ele faz e quer divulgar"} />
       <fieldset>
         <legend className="mb-1.5 text-sm font-semibold">Redes</legend>
         <div className="flex flex-wrap gap-4 text-sm">
@@ -84,7 +84,7 @@ function ProfileFields({ profile, setProfile }: { profile: Profile; setProfile: 
             <label key={id} className="flex items-center gap-2"><input type="checkbox" checked={profile.networks.includes(id)} onChange={() => set({ networks: toggle(profile.networks, id) })} className="size-4 accent-[#F5A623]" />{label}</label>
           ))}
         </div>
-        {profile.networks.includes("instagram") && <p className="mt-2 text-xs text-[#F5A623]">O Instagram do cliente ainda depende da liberação da Meta. Até lá, o texto e a arte saem prontos para publicar à mão.</p>}
+        {profile.networks.includes("instagram") && <p className="mt-2 text-xs text-[#F5A623]">A publicação automática no Instagram ainda depende da liberação da Meta. Até lá, o texto e a arte saem prontos para publicar à mão.</p>}
       </fieldset>
       <fieldset>
         <legend className="mb-1.5 text-sm font-semibold">Dias de publicação</legend>
@@ -113,11 +113,21 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
   );
 }
 
+const DEFAULT_TONE = "claro, próximo e didático";
+function VoiceFields({ audience, setAudience, tone, setTone }: { audience: string; setAudience: (value: string) => void; tone: string; setTone: (value: string) => void }) {
+  return (
+    <>
+      <Field label="Para quem são os textos" value={audience} onChange={setAudience} minLength={3} placeholder="Pequenas empresas que estão contratando a primeira equipe" />
+      <Field label="Tom do texto" value={tone} onChange={setTone} minLength={3} />
+    </>
+  );
+}
+
 export function NewClientForm({ notify }: { notify: (message: string) => void }) {
   const [profile, setProfile] = useState(EMPTY);
   const [name, setName] = useState("");
   const [audience, setAudience] = useState("");
-  const [tone, setTone] = useState("claro, próximo e didático");
+  const [tone, setTone] = useState(DEFAULT_TONE);
   const [busy, setBusy] = useState(false);
 
   async function submit(event: FormEvent) {
@@ -135,8 +145,7 @@ export function NewClientForm({ notify }: { notify: (message: string) => void })
       <form className="mt-5 space-y-5" onSubmit={submit}>
         <Field label="Empresa ou cliente" value={name} onChange={setName} minLength={2} />
         <ProfileFields profile={profile} setProfile={setProfile} />
-        <Field label="Para quem ele escreve" value={audience} onChange={setAudience} minLength={3} placeholder="Pequenas empresas que estão contratando a primeira equipe" />
-        <Field label="Tom do texto" value={tone} onChange={setTone} minLength={3} />
+        <VoiceFields audience={audience} setAudience={setAudience} tone={tone} setTone={setTone} />
         <button type="submit" disabled={busy} className="rounded-full bg-[#F5A623] px-6 py-3 font-black text-[#071120] disabled:opacity-60">{busy ? "Criando..." : "Criar cliente"}</button>
       </form>
     </Card>
@@ -145,14 +154,20 @@ export function NewClientForm({ notify }: { notify: (message: string) => void })
 
 type Linkedin = { connected: boolean; displayName: string | null; tokenExpiresAt: string | null; expiringSoon: boolean };
 
-export function ClienteSection({ notify, linkedin }: { notify: (message: string) => void; linkedin?: Linkedin }) {
+// Perfil profissional da conta aberta: do cliente atendido (managed) ou de quem se cadastrou sozinho.
+export function ClienteSection({ notify, linkedin, managed, onCreated, connectOwn }: { notify: (message: string) => void; linkedin?: Linkedin; managed: boolean; onCreated: () => void; connectOwn: () => void }) {
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [isNew, setIsNew] = useState(false);
+  const [audience, setAudience] = useState("");
+  const [tone, setTone] = useState(DEFAULT_TONE);
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const result = await call<{ profile: Profile | null }>("/api/client-profile");
-    if (result.ok) setProfile(result.data.profile);
+    if (!result.ok) return;
+    setProfile(result.data.profile ?? EMPTY);
+    setIsNew(!result.data.profile);
   }, []);
   useEffect(() => {
     const t = window.setTimeout(() => void load(), 0);
@@ -162,8 +177,12 @@ export function ClienteSection({ notify, linkedin }: { notify: (message: string)
   async function save(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    const result = await call("/api/client-profile", "PUT", profile, "Não foi possível salvar");
+    const result = await call("/api/client-profile", "PUT", isNew ? { ...profile, audience, tone } : profile, "Não foi possível salvar");
     setBusy(false);
+    if (result.ok && isNew) {
+      notify("Perfil salvo. Agora crie a primeira pauta.");
+      return onCreated();
+    }
     notify(result.ok ? "Dados salvos. Valem para os próximos textos e artes." : result.message);
   }
 
@@ -187,20 +206,24 @@ export function ClienteSection({ notify, linkedin }: { notify: (message: string)
     <div className="grid items-start gap-6 xl:grid-cols-[3fr_2fr]">
       <Card>
         <CardEyebrow>Identidade</CardEyebrow>
+        {isNew && <p className="mt-3 text-sm text-[#D6D3C4]">Com estes dados o Cortex escreve sua pauta e assina cada post. Você pode mudar tudo depois.</p>}
         <form className="mt-4 space-y-5" onSubmit={save}>
-          <ProfileFields profile={profile} setProfile={setProfile} />
+          <ProfileFields profile={profile} setProfile={setProfile} own={!managed} />
+          {isNew && <VoiceFields audience={audience} setAudience={setAudience} tone={tone} setTone={setTone} />}
           <button type="submit" disabled={busy} className="rounded-full bg-[#F5A623] px-6 py-3 font-black text-[#071120] disabled:opacity-60">{busy ? "Salvando..." : "Salvar dados"}</button>
         </form>
       </Card>
-      <div className="space-y-6">
+      {!isNew && <div className="space-y-6">
         <Card>
-          <CardEyebrow>LinkedIn do cliente</CardEyebrow>
+          <CardEyebrow>{managed ? "LinkedIn do cliente" : "Seu LinkedIn"}</CardEyebrow>
           <p className="mt-3 text-sm text-[#D6D3C4]">
             {linkedin?.connected
-              ? `Conectado como ${linkedin.displayName ?? "conta do cliente"}, até ${linkedin.tokenExpiresAt ? new Date(linkedin.tokenExpiresAt).toLocaleDateString("pt-BR") : "data não informada"}.${linkedin.expiringSoon ? " Envie um novo link para renovar." : ""}`
-              : "Ainda não conectado. O próprio cliente autoriza, pelo link abaixo. Posts já aprovados entram na fila assim que ele conectar."}
+              ? `Conectado como ${linkedin.displayName ?? (managed ? "conta do cliente" : "sua conta")}, até ${linkedin.tokenExpiresAt ? new Date(linkedin.tokenExpiresAt).toLocaleDateString("pt-BR") : "data não informada"}.${linkedin.expiringSoon ? (managed ? " Envie um novo link para renovar." : " Conecte de novo para renovar.") : ""}`
+              : managed
+                ? "Ainda não conectado. O próprio cliente autoriza, pelo link abaixo. Posts já aprovados entram na fila assim que ele conectar."
+                : "Ainda não conectado. Posts já aprovados entram na fila assim que você conectar."}
           </p>
-          <button type="button" onClick={connectLink} className="mt-4 rounded-full border border-[#7DC8F5]/50 px-5 py-2 text-sm font-bold text-[#7DC8F5]">Criar link de conexão</button>
+          <button type="button" onClick={managed ? connectLink : connectOwn} className="mt-4 rounded-full border border-[#7DC8F5]/50 px-5 py-2 text-sm font-bold text-[#7DC8F5]">{managed ? "Criar link de conexão" : linkedin?.connected ? "Conectar de novo" : "Conectar LinkedIn"}</button>
           {link && <CopyLink url={link} note="Vale 7 dias e só pode ser usado uma vez." />}
         </Card>
         <Card>
@@ -212,7 +235,7 @@ export function ClienteSection({ notify, linkedin }: { notify: (message: string)
             <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => upload(e.target.files?.[0])} className="mt-2 block w-full text-sm" />
           </label>
         </Card>
-      </div>
+      </div>}
     </div>
   );
 }

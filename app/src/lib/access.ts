@@ -4,8 +4,8 @@ import { assertTrialAllowance, assertTrialNotExpired, TRIAL_PLAN, TrialBlockedEr
 
 // Porta única de acesso aos recursos do produto: assinatura em dia ou teste dentro do prazo.
 // `needsAi` exige também a chave própria no teste (a IA gerenciada é dos planos pagos).
-export async function assertTenantAccess(tenantId: string, { needsAi }: { needsAi: boolean }) {
-  await assertTenantBillingActive(tenantId);
+export async function assertTenantAccess(tenantId: string, { needsAi, paymentLink }: { needsAi: boolean; paymentLink?: boolean }) {
+  await assertTenantBillingActive(tenantId, { paymentLink });
   if (needsAi) await assertTrialAllowance(tenantId);
   else await assertTrialNotExpired(tenantId);
 }

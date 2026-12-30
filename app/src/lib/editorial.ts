@@ -1,16 +1,19 @@
 import { createHash } from "node:crypto";
 import type { ClientProfile, EditorialPlan, EditorialPost, Prisma } from "@prisma/client";
 import { z } from "zod";
+import { assertTenantAccess } from "./access";
 import { notifyAlert } from "./alerts";
 import { canRelease, checkFixedRules, Finding, reviewWithAi } from "./compliance";
+import { BillingBlockedError } from "./billing";
 import { getTenantQuotaStatus } from "./cortex-mvp";
 import { generateJson } from "./llm-gateway";
 import { renderPostArt } from "./post-art";
 import { prisma } from "./prisma";
 import { type Sector, sectorOf } from "./professions";
+import { TrialBlockedError } from "./trial";
 
-// Pauta do mês do cliente atendido: temas → texto → revisão → aprovação do cliente →
-// agendamento. Nada vai para a fila de publicação sem a aprovação do conteúdo exato.
+// Pauta do mês: temas → texto → revisão → aprovação do dono da conta (ou do cliente
+// atendido, por link) → agendamento. Nada vai para a fila de publicação sem a aprovação do conteúdo exato.
 export const POSTS_PER_PLAN = 12;
 const MAX_ATTEMPTS = 3;
 const LOCK_MS = 10 * 60 * 1000;
@@ -20,6 +23,9 @@ const INSTAGRAM_MAX = 2200;
 const MIN_LEAD_MS = 2 * 60 * 1000;
 // Texto + segunda leitura de 12 posts, com sobra para uma reescrita de cada.
 const PLAN_TOKEN_RESERVE = 60_000;
+// Um post com reescrita. Abaixo disso a produção pausa, em vez de estourar o limite do plano.
+const STEP_TOKEN_RESERVE = 10_000;
+const PAUSE_MS = 60 * 60 * 1000;
 
 export class EditorialError extends Error {
   constructor(public readonly reason: string) {
@@ -103,7 +109,7 @@ export async function listPlans(tenantId: string) {
         orderBy: { scheduledFor: "asc" },
         select: {
           id: true, position: true, theme: true, networks: true, scheduledFor: true, linkedinText: true, instagramText: true, artTitle: true, mediaAssetId: true,
-          status: true, findings: true, releaseNote: true, error: true,
+          status: true, contentHash: true, findings: true, releaseNote: true, error: true,
           decisions: { orderBy: { createdAt: "desc" }, select: { action: true, name: true, comment: true, createdAt: true } },
           publications: { select: { platform: true, status: true, externalUrl: true, error: true } },
         },
@@ -198,7 +204,25 @@ export async function sendPlan(tenantId: string, planId: string) {
   return sent.count;
 }
 
+// Dono da conta aprova o que leu na tela. Mesmo registro da aprovação por link.
+export async function approveOwnPost(tenantId: string, postId: string, name: string, contentHash: string) {
+  await ownPost(tenantId, postId);
+  await prisma.$transaction(async (tx) => {
+    const updated = await tx.editorialPost.updateMany({
+      where: { id: postId, tenantId, status: { in: ["READY", "SENT"] }, contentHash },
+      data: { status: "APPROVED", version: { increment: 1 } },
+    });
+    if (updated.count !== 1) throw new EditorialError("post_mudou");
+    await tx.editorialDecision.create({ data: { postId, action: "approve", name, contentHash } });
+  });
+  await scheduleApprovedPosts({ id: postId });
+}
+
+// Recomeça a pauta que falhou e adianta o que estava pausado por limite, chave ou pagamento.
 export async function retryPlan(tenantId: string, planId: string) {
+  const resumed = await prisma.editorialPost.updateMany({ where: { tenantId, planId, status: { in: ["WRITING", "REVIEWING"] }, error: { in: PAUSE_REASONS } }, data: { retryAt: null, error: null } });
+  const woken = await prisma.editorialPlan.updateMany({ where: { id: planId, tenantId, status: "PLANNING", error: { in: PAUSE_REASONS } }, data: { retryAt: null, error: null } });
+  if (resumed.count || woken.count) return;
   const result = await prisma.editorialPlan.updateMany({ where: { id: planId, tenantId, status: "FAILED" }, data: { status: "PLANNING", attempts: 0, lockedAt: null, retryAt: null, error: null } });
   if (!result.count) throw new EditorialError("post_mudou");
 }
@@ -323,6 +347,21 @@ const backoff = (attempts: number) => new Date(Date.now() + attempts * 60_000);
 const free = () => ({ AND: [{ OR: [{ lockedAt: null }, { lockedAt: { lt: new Date(Date.now() - LOCK_MS) } }] }, { OR: [{ retryAt: null }, { retryAt: { lte: new Date() } }] }] });
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : "erro_desconhecido").slice(0, 200);
 
+// Conta sem acesso, sem chave ou sem limite: a produção espera, sem gastar tentativa. Sem
+// isto, um teste vencido no meio da pauta passaria a usar a IA paga pela Nutef.
+const PAUSE_REASONS = ["billing_blocked", "trial_expired", "trial_requires_byok", "monthly_quota_exceeded"];
+async function pauseReason(tenantId: string): Promise<string | null> {
+  try {
+    await assertTenantAccess(tenantId, { needsAi: true, paymentLink: false });
+  } catch (error) {
+    if (error instanceof BillingBlockedError) return "billing_blocked";
+    if (error instanceof TrialBlockedError) return error.reason;
+    throw error;
+  }
+  return (await getTenantQuotaStatus(tenantId)).remainingTokens < STEP_TOKEN_RESERVE ? "monthly_quota_exceeded" : null;
+}
+const paused = (error: string) => ({ error, lockedAt: null, retryAt: new Date(Date.now() + PAUSE_MS) });
+
 // Um passo por chamada: a fila de publicações e a geração dos demais clientes não esperam a
 // pauta inteira, e um reinício retoma de onde parou.
 export async function processNextEditorialStep(): Promise<{ kind: string; id: string; status: string } | null> {
@@ -333,6 +372,11 @@ export async function processNextEditorialStep(): Promise<{ kind: string; id: st
 }
 
 async function processPlan(plan: EditorialPlan) {
+  const pause = await pauseReason(plan.tenantId);
+  if (pause) {
+    await prisma.editorialPlan.updateMany({ where: { id: plan.id, status: "PLANNING" }, data: paused(pause) });
+    return { kind: "plan", id: plan.id, status: "PAUSED" };
+  }
   const claimed = await prisma.editorialPlan.updateMany({ where: { id: plan.id, status: "PLANNING", lockedAt: plan.lockedAt }, data: { lockedAt: new Date(), attempts: { increment: 1 } } });
   if (claimed.count !== 1) return null;
   try {
@@ -400,6 +444,11 @@ async function review(tenantId: string, { sector, profile }: Context, draft: { l
 
 async function processPost(post: EditorialPost & { plan: EditorialPlan }) {
   const mine = { id: post.id, version: post.version, status: post.status };
+  const pause = await pauseReason(post.tenantId);
+  if (pause) {
+    await prisma.editorialPost.updateMany({ where: mine, data: paused(pause) });
+    return { kind: "post", id: post.id, status: "PAUSED" };
+  }
   const claimed = await prisma.editorialPost.updateMany({ where: { ...mine, lockedAt: post.lockedAt }, data: { lockedAt: new Date(), attempts: { increment: 1 } } });
   if (claimed.count !== 1) return null;
   try {

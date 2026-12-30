@@ -98,7 +98,7 @@ const initialCredential = { provider: "openai-compatible", baseUrl: "https://api
 export function Dashboard() {
   const [ready, setReady] = useState(false);
   const [me, setMe] = useState<{ email: string; name: string | null; tenantId: string; managed: boolean; canManageClients: boolean } | null>(null);
-  const [section, setSection] = useState<Section>("criar");
+  const [section, setSection] = useState<Section>("pauta");
 
   const [briefing, setBriefing] = useState(initialBriefing);
   const [brand, setBrand] = useState(initialBrand);
@@ -194,7 +194,6 @@ export function Dashboard() {
       const session = await meRes.json();
       if (!alive) return;
       setMe({ email: session.user.email, name: session.user.name, tenantId: session.tenantId, managed: session.managed, canManageClients: session.canManageClients });
-      if (session.managed) setSection("pauta");
       await Promise.all([loadBrand(), loadCredential(), loadJobs(), loadBilling(), loadSocial(), loadPublications()]);
       if (alive) setReady(true);
     })();
@@ -527,12 +526,8 @@ export function Dashboard() {
 
   const managed = me?.managed ?? false;
   const NAV: Array<{ key: Section; label: string; hint: string }> = [
-    ...(managed
-      ? [
-          { key: "pauta" as const, label: "Pauta", hint: "Escrever, revisar, aprovar" },
-          { key: "cliente" as const, label: "Cliente", hint: "Identidade e conexão" },
-        ]
-      : []),
+    { key: "pauta", label: "Pauta", hint: "Escrever, revisar, aprovar" },
+    managed ? { key: "cliente", label: "Cliente", hint: "Identidade e conexão" } : { key: "cliente", label: "Meu perfil", hint: "Profissão, marca e dias" },
     { key: "criar", label: "Criar conteúdo", hint: "Briefing → pacote" },
     { key: "publicar", label: "Publicar", hint: "LinkedIn e Instagram" },
     { key: "marca", label: "Voz da marca", hint: "Tom e regras" },
@@ -615,8 +610,8 @@ export function Dashboard() {
         </header>
 
         <div className="px-5 py-6 lg:px-8 lg:py-8">
-          {section === "pauta" && <PautaSection notify={setStatus} />}
-          {section === "cliente" && <ClienteSection notify={setStatus} linkedin={social?.linkedin} />}
+          {section === "pauta" && <PautaSection notify={setStatus} managed={managed} needsKey={needsKeyForTrial} goToProfile={() => setSection("cliente")} goToConta={() => setSection("conta")} />}
+          {section === "cliente" && <ClienteSection notify={setStatus} linkedin={social?.linkedin} managed={managed} onCreated={() => setSection("pauta")} connectOwn={() => connectSocial("linkedin")} />}
           {section === "novo" && <NewClientForm notify={setStatus} />}
           {section === "criar" && (
             <CriarSection

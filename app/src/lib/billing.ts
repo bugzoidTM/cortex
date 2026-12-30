@@ -679,7 +679,8 @@ async function cleanupAbandonedCheckouts(now: Date) {
   return cleaned;
 }
 
-export async function assertTenantBillingActive(tenantId: string) {
+// paymentLink: false para checagem automática. Sem ninguém na tela, bloquear não pode criar cobrança.
+export async function assertTenantBillingActive(tenantId: string, { paymentLink = true }: { paymentLink?: boolean } = {}) {
   // Uma assinatura ACTIVE sempre vence: um checkout PENDING mais novo (upgrade/troca de plano
   // ainda não pago) não pode bloquear quem já tem acesso pago vigente.
   const subscription =
@@ -707,7 +708,7 @@ export async function assertTenantBillingActive(tenantId: string) {
   }
 
   if (subscription.status === "PENDING" || subscription.status === "INCOMPLETE" || subscription.status === "PAST_DUE") {
-    throw new BillingBlockedError(subscription.status, await ensureUsablePaymentLink(subscription.id));
+    throw new BillingBlockedError(subscription.status, paymentLink ? await ensureUsablePaymentLink(subscription.id) : null);
   }
 
   // ACTIVE vencida: dentro da carência mantém acesso; além dela vira PAST_DUE e bloqueia.
@@ -717,7 +718,7 @@ export async function assertTenantBillingActive(tenantId: string) {
 
     if (hardBlockAt < now) {
       await prisma.subscription.update({ where: { id: subscription.id }, data: { status: "PAST_DUE", pastDueSince } });
-      throw new BillingBlockedError("PAST_DUE", await ensureUsablePaymentLink(subscription.id));
+      throw new BillingBlockedError("PAST_DUE", paymentLink ? await ensureUsablePaymentLink(subscription.id) : null);
     }
 
     if (!subscription.pastDueSince) {
