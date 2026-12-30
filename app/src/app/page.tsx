@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { AuthCard } from "./components/auth-card";
 import { PLANS } from "./components/plans";
+import { INSTAGRAM_NOTICE } from "./components/social-availability";
 import { SelfServiceCheckout } from "./components/self-service-checkout";
 
 const outcomes = [
@@ -172,8 +173,11 @@ export default function Home() {
         <div className="mx-auto max-w-7xl">
           <p className="text-sm font-bold uppercase tracking-[0.25em] text-[#2487D8]">Publicação nas redes sociais</p>
           <h2 className="mt-4 max-w-3xl text-4xl font-black tracking-tight">
-            O Cortex publica no Instagram e no LinkedIn da sua marca, com a sua autorização.
+            O Cortex publica nas redes da sua marca, com a sua autorização.
           </h2>
+          {INSTAGRAM_NOTICE && (
+            <p className="mt-6 max-w-3xl rounded-2xl border border-[#F5A623]/40 bg-[#F5A623]/10 p-4 text-sm leading-6 text-[#ECEFF4]">{INSTAGRAM_NOTICE}</p>
+          )}
           <p className="mt-6 max-w-3xl leading-8 text-[#D6D3C4]">
             A Nutef opera o Cortex como provedora de tecnologia: cada cliente conecta as próprias contas
             comerciais e o Cortex agenda e publica o conteúdo em nome dele. Os dados recebidos das

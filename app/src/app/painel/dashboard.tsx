@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PLANS, PlanId } from "../components/plans";
+import { INSTAGRAM_NOTICE } from "../components/social-availability";
 import {
   API_ERROR_MESSAGES,
   extractLinkedInSection,
@@ -878,6 +879,7 @@ function PublishEditor(props: {
           <button type="button" onClick={() => props.connectSocial(platform)} className="rounded-full px-5 py-2 text-sm font-black text-white" style={{ backgroundColor: accent }}>
             Conectar {PLATFORM_LABEL[platform]}
           </button>
+          {platform === "instagram" && INSTAGRAM_NOTICE && <p className="text-xs text-[#F5A623]">{INSTAGRAM_NOTICE}</p>}
         </div>
       ) : (
         <form className="mt-4" onSubmit={props.publish}>
@@ -1104,6 +1106,7 @@ function ConnectionCard(props: {
       ) : (
         <p className="mt-3 text-sm text-[#8FA3B8]">Conecte seu {label} para publicar os pacotes gerados. Cada publicação passa pela sua aprovação — nada é postado sozinho.</p>
       )}
+      {platform === "instagram" && conn?.configured && !connected && INSTAGRAM_NOTICE && <p className="mt-3 text-xs text-[#F5A623]">{INSTAGRAM_NOTICE}</p>}
     </Card>
   );
 }
