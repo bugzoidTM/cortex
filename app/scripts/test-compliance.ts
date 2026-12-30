@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { canRelease, checkFixedRules } from "../src/lib/compliance";
 import { hashContent, postingSlots, withSignature } from "../src/lib/editorial";
+import { postPrompt } from "../src/lib/editorial-prompts";
 import { sectorOf, uncheckedCouncil } from "../src/lib/professions";
 import { clientProfileSchema } from "../src/lib/clients";
 
@@ -29,6 +30,16 @@ assert.equal(uncheckedCouncil("Médica dermatologista"), "CFM");
 assert.equal(uncheckedCouncil("Médica veterinária"), "CFMV");
 assert.equal(uncheckedCouncil("Psicóloga"), "CFP");
 assert.equal(uncheckedCouncil("Fotógrafo"), null);
+
+// Prazo e valor seguram; modo de dizer, não.
+const cita = (text: string) => checkFixedRules("geral", text).length > 0;
+for (const text of ["O prazo de um dia já passou.", "Peça em até uma hora.", "Vale por um ano.", "Depois de dois anos muda.", "Custa um salário mínimo.", "São três salários."]) assert.ok(cita(text), `deveria segurar: ${text}`);
+for (const text of ["Um dia difícil não apaga o progresso.", "Muda de um dia para outro.", "A loja combina um salário com a atendente."]) assert.ok(!cita(text), `não deveria segurar: ${text}`);
+
+// Doze posts seguidos não podem sair todos da mesma fôrma.
+const redes = { linkedin: true, instagram: true };
+assert.equal(new Set(Array.from({ length: 12 }, (_, i) => postPrompt("geral", redes, i + 1))).size, 12);
+assert.ok(!postPrompt("geral", { linkedin: true, instagram: false }, 1).includes('"instagram"'));
 
 const perfil = { professionalName: "Ana Souza", areas: "Família", networks: ["linkedin"], weekdays: [5, 1, 1, 3], postTime: "09:00", primaryColor: "#14213D", accentColor: "#C8A24A" };
 assert.ok(!clientProfileSchema.safeParse({ ...perfil, profession: "Advogada", registration: "" }).success, "advogado sem OAB é recusado");

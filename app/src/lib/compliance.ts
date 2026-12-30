@@ -65,7 +65,11 @@ const CITATIONS = [
   /(?<![\p{L}])(s[úu]mula|tema|resp|adi|adpf|re|hc|enunciado)\s+(vinculante\s+)?(n[º°.o]*\s*)?\d[\d.]*/giu,
   /R\$\s*\d[\d.,]*/gi,
   /\d+([.,]\d+)?\s*%/g,
-  /(?<![\p{L}\d])(\d+|um|dois|duas|tr[êe]s|quatro|cinco|seis|sete|oito|nove|dez|quinze|vinte|trinta|sessenta|noventa|cento\s+e\s+\p{L}+)\s+(dias?|m[êe]s(es)?|anos?|horas?|sal[áa]rios?)(?![\p{L}])/giu,
+  /(?<![\p{L}\d])(\d+|dois|duas|tr[êe]s|quatro|cinco|seis|sete|oito|nove|dez|quinze|vinte|trinta|sessenta|noventa|cento\s+e\s+\p{L}+)\s+(dias?|m[êe]s(es)?|anos?|horas?)(?![\p{L}])/giu,
+  // "um dia difícil" é modo de dizer; "prazo de um dia" e "após um ano" são prazo.
+  /(prazo\s+de|dentro\s+de|em\s+at[ée]|at[ée]|ap[óo]s|durante|por)\s+uma?\s+(dia|m[êe]s|ano|hora)(?![\p{L}])|uma?\s+(m[êe]s|ano)(?![\p{L}])/giu,
+  // "um salário combinado" não é valor; "um salário mínimo" e "dois salários" são.
+  /(\d+|dois|tr[êe]s|quatro|cinco|seis|sete|oito|nove|dez)\s+sal[áa]rios?(?![\p{L}])|um\s+sal[áa]rio[\s-]+m[íi]nimo/giu,
 ];
 
 // "não garante resultado" é a ressalva correta, não a promessa. A isenção é estreita: vale só
